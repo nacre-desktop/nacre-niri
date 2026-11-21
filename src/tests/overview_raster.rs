@@ -90,7 +90,7 @@ fn set_time(niri: &mut Niri, millis: u64) {
     niri.clock.set_rate(0.0);
 }
 
-struct RasterOutput {
+pub(super) struct RasterOutput {
     texture: GlesTexture,
     full_texture: GlesTexture,
     damage: OutputDamageTracker,
@@ -100,7 +100,7 @@ struct RasterOutput {
 }
 
 impl RasterOutput {
-    fn new(fixture: &mut Fixture, index: u8) -> Self {
+    pub(super) fn new(fixture: &mut Fixture, index: u8) -> Self {
         let output = fixture.niri_output(index);
         let (texture, full_texture) = fixture
             .niri_state()
@@ -127,7 +127,9 @@ impl RasterOutput {
         }
     }
 
-    fn compare(&mut self, fixture: &mut Fixture, index: u8, step: &str) {
+    /// Returns the damaged area of the incremental frame.
+    pub(super) fn compare(&mut self, fixture: &mut Fixture, index: u8, step: &str) -> i64 {
+        let mut damaged = 0;
         let output = fixture.niri_output(index);
         fixture.niri().update_render_elements(Some(&output));
         let state = &mut fixture.state.server.state;
@@ -152,6 +154,7 @@ impl RasterOutput {
                     )
                 });
                 let size = output.current_mode().unwrap().size;
+                let mut redrawn = Vec::new();
                 let mut target = renderer.bind(&mut self.texture).unwrap();
                 {
                     let age = usize::from(self.initialized);
@@ -166,6 +169,8 @@ impl RasterOutput {
                             .sum();
                         self.saw_partial_damage |=
                             area > 0 && area < i64::from(size.w) * i64::from(size.h);
+                        damaged = area;
+                        redrawn = damage.clone();
                     }
                 }
                 self.initialized = true;
@@ -189,11 +194,20 @@ impl RasterOutput {
                 let mapping = copy_framebuffer(renderer, &full_target, Fourcc::Abgr8888).unwrap();
                 let expected = renderer.map_texture(&mapping).unwrap().to_vec();
                 drop(full_target);
+                // Outside the incremental damage any difference is a stale pixel. Inside it,
+                // a scaled texture drawn through differently split damage rects can round
+                // one level away from the single-rect full repaint.
+                let mismatch = |byte: usize, actual: u8, expected: u8| {
+                    let pixel = byte / 4;
+                    let (x, y) = (pixel % size.w as usize, pixel / size.w as usize);
+                    let inside = redrawn.iter().any(|rect| rect.contains((x as i32, y as i32)));
+                    actual.abs_diff(expected) > u8::from(inside)
+                };
                 let first_mismatch = actual
                     .iter()
                     .zip(&expected)
                     .enumerate()
-                    .find(|(_, (actual, expected))| actual != expected)
+                    .find(|&(byte, (&actual, &expected))| mismatch(byte, actual, expected))
                     .map(|(byte, (actual, expected))| {
                         let pixel = byte / 4;
                         (
@@ -204,7 +218,12 @@ impl RasterOutput {
                             expected,
                         )
                     });
-                let mismatches = actual.iter().zip(&expected).filter(|(a, b)| a != b).count();
+                let mismatches = actual
+                    .iter()
+                    .zip(&expected)
+                    .enumerate()
+                    .filter(|&(byte, (&actual, &expected))| mismatch(byte, actual, expected))
+                    .count();
                 assert_eq!(actual.len(), expected.len());
                 assert_eq!(
                     mismatches, 0,
@@ -223,6 +242,7 @@ impl RasterOutput {
                 );
             })
             .unwrap();
+        damaged
     }
 }
 

@@ -27,5 +27,6 @@ mod overview_raster;
 mod remove_output;
 mod session_lock;
 mod transactions;
+mod wallpaper_damage;
 mod window_opening;
 mod x11_widths;

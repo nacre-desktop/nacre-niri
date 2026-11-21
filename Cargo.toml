@@ -28,14 +28,15 @@ tracy-client = { version = "0.18.4", default-features = false }
 [workspace.dependencies.smithay]
 # version = "0.4.1"
 # NN0030: ff5fa7df plus upstream session-lock fixes 8d33fec901, 70f04625a9, fea33c8f16; NN0046: e76b1eece5 (gles shm damage clamp).
+# NN0053 (Nacre-only, not upstream): damage hidden behind opaque elements above is dropped.
 git = "https://github.com/nacre-desktop/smithay.git"
-rev = "0466d4adc1f258dce21366872e197f53d7e9ec98"
+rev = "c5c94e52e320396dbc535db5d38e519e421d9c99"
 default-features = false
 
 [workspace.dependencies.smithay-drm-extras]
 # version = "0.1.0"
 git = "https://github.com/nacre-desktop/smithay.git"
-rev = "0466d4adc1f258dce21366872e197f53d7e9ec98"
+rev = "c5c94e52e320396dbc535db5d38e519e421d9c99"
 # path = "../smithay/smithay-drm-extras"
 
 [package]

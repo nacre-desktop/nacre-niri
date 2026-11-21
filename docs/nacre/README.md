@@ -15,6 +15,7 @@ These documents describe fork-specific behavior and integration contracts. They 
 - [Session-lock owner checks from upstream Smithay](NN0030-smithay-session-lock.md)
 - [Lock readiness notifications for suspend](NN0031-lock-notify.md)
 - [No idle wakeup from the fallback frame-callback timer](NN0043-idle-frame-timer.md)
+- [Damage hidden behind opaque windows is dropped](NN0053-opaque-damage.md)
 
 ## Historical and integration notes
 
