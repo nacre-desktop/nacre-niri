@@ -4736,7 +4736,10 @@ fn gap_drop(layout: &mut Layout<TestWindow>, below: usize) -> InsertWorkspace {
 
 fn names(layout: &Layout<TestWindow>) -> Vec<bool> {
     let mon = layout.monitors().next().unwrap();
-    mon.workspaces.iter().map(|ws| ws.name().is_some()).collect()
+    mon.workspaces
+        .iter()
+        .map(|ws| ws.name().is_some())
+        .collect()
 }
 
 #[test]
@@ -4788,8 +4791,15 @@ fn move_unnamed_workspace_to_output_goes_after_named() {
         },
         Op::MoveWorkspaceToOutput(1),
     ]);
-    let mon = layout.monitors().find(|m| m.output_name() == "output1").unwrap();
-    let names: Vec<_> = mon.workspaces.iter().map(|ws| ws.name().is_some()).collect();
+    let mon = layout
+        .monitors()
+        .find(|m| m.output_name() == "output1")
+        .unwrap();
+    let names: Vec<_> = mon
+        .workspaces
+        .iter()
+        .map(|ws| ws.name().is_some())
+        .collect();
     assert_eq!(names, [true, true, false, false]);
     assert!(mon.workspaces[2].has_windows());
 }
