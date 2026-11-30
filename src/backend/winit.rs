@@ -131,7 +131,20 @@ impl Winit {
                 }
                 WinitEvent::Input(event) => state.process_input_event(event),
                 WinitEvent::Focus(_) => (),
-                WinitEvent::Redraw => state.niri.queue_redraw(&state.backend.winit().output),
+                WinitEvent::Redraw => {
+                    let output = &state.backend.winit().output;
+                    let output_state = state.niri.output_state.get_mut(output).unwrap();
+                    // The host showed our last frame: redraw only if needed, as on a TTY VBlank.
+                    if let RedrawState::WaitingForVBlank { redraw_needed } =
+                        output_state.redraw_state
+                    {
+                        output_state.redraw_state = RedrawState::Idle;
+                        if !redraw_needed && !output_state.unfinished_animations_remain {
+                            return;
+                        }
+                    }
+                    state.niri.queue_redraw(output);
+                }
                 WinitEvent::CloseRequested => state.niri.stop_signal.stop(),
             })
             .unwrap();
@@ -293,9 +306,17 @@ impl Winit {
 
         output_state.frame_callback_sequence = output_state.frame_callback_sequence.wrapping_add(1);
 
-        // FIXME: this should wait until a frame callback from the host compositor, but it redraws
-        // right away instead.
-        if output_state.unfinished_animations_remain {
+        if rv == RenderResult::Submitted {
+            // Wait for the host's frame callback (requested in submit(), delivered as
+            // WinitEvent::Redraw) like TTY waits for VBlank. Redrawing at once blocks the next
+            // eglSwapBuffers for a host frame, so clients answering this frame's callbacks miss it.
+            output_state.redraw_state = RedrawState::WaitingForVBlank {
+                redraw_needed: false,
+            };
+            self.backend.window().request_redraw();
+        } else if output_state.unfinished_animations_remain {
+            // FIXME: this should wait until a frame callback from the host compositor, but it
+            // redraws right away instead.
             self.backend.window().request_redraw();
         }
 
