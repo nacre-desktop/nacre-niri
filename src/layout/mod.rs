@@ -4546,7 +4546,12 @@ impl<W: LayoutElement> Layout<W> {
         ws.original_output = OutputId::new(new_output);
 
         let target = &mut monitors[target_idx];
-        target.insert_workspace(ws, target.active_workspace_idx + 1, activate);
+        let mut idx = target.active_workspace_idx + 1;
+        if ws.name().is_none() {
+            // Unnamed workspaces go after the named ones.
+            idx = idx.max(target.last_named_idx().map_or(0, |i| i + 1));
+        }
+        target.insert_workspace(ws, idx, activate);
 
         if activate {
             *active_monitor_idx = target_idx;

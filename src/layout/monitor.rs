@@ -1869,6 +1869,10 @@ impl<W: LayoutElement> Monitor<W> {
         ws.resize_edges_under(pos_within_output - geo.loc)
     }
 
+    pub(super) fn last_named_idx(&self) -> Option<usize> {
+        self.workspaces.iter().rposition(|ws| ws.name().is_some())
+    }
+
     pub(super) fn insert_position(
         &self,
         pos_within_output: Point<f64, Logical>,
@@ -1877,12 +1881,19 @@ impl<W: LayoutElement> Monitor<W> {
 
         let dummy = Rectangle::default();
 
+        // New workspaces never go before a named one: such drops reuse the bottom spare.
+        let bottom = InsertWorkspace::NewAt(self.workspaces.len());
+        let new_at = |idx: usize| match self.last_named_idx() {
+            Some(named) if idx <= named => bottom,
+            _ => InsertWorkspace::NewAt(idx),
+        };
+
         // Monitors always have at least one workspace.
         let ((idx, ws), geo) = iter.next().unwrap();
 
         // Check if above first.
         if pos_within_output.y < geo.loc.y {
-            return (InsertWorkspace::NewAt(idx), dummy);
+            return (new_at(idx), dummy);
         }
 
         let contains = move |geo: Rectangle<f64, Logical>| {
@@ -1902,7 +1913,7 @@ impl<W: LayoutElement> Monitor<W> {
             let gap_size = Size::from((geo.size.w, geo.loc.y - gap_loc.y));
             let gap_geo = Rectangle::new(gap_loc, gap_size);
             if contains(gap_geo) {
-                return (InsertWorkspace::NewAt(idx), dummy);
+                return (new_at(idx), dummy);
             }
 
             // Check workspace itself.

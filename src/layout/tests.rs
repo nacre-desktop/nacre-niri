@@ -4717,3 +4717,79 @@ fn normal_view_hover_then_reactivate_keeps_view() {
     assert_eq!(*layout.focus().unwrap().id(), 1);
     assert_eq!(view_pos(&layout), hovered);
 }
+
+fn named_ws(ws_name: usize) -> Op {
+    Op::AddNamedWorkspace {
+        ws_name,
+        output_name: Some(1),
+        layout_config: None,
+    }
+}
+
+/// Where an overview drop in the gap above workspace `below` would go.
+fn gap_drop(layout: &mut Layout<TestWindow>, below: usize) -> InsertWorkspace {
+    let mon = layout.monitors().next().unwrap();
+    let geos: Vec<_> = mon.workspaces_render_geo().collect();
+    let y = (geos[below - 1].loc.y + geos[below - 1].size.h + geos[below].loc.y) / 2.;
+    mon.insert_position(Point::from((0., y))).0
+}
+
+fn names(layout: &Layout<TestWindow>) -> Vec<bool> {
+    let mon = layout.monitors().next().unwrap();
+    mon.workspaces.iter().map(|ws| ws.name().is_some()).collect()
+}
+
+#[test]
+fn overview_gap_drop_never_goes_before_named() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        named_ws(1),
+        named_ws(2),
+        Op::ToggleOverview,
+        Op::CompleteAnimations,
+    ]);
+    let len = layout.monitors().next().unwrap().workspaces.len();
+    assert_eq!(names(&layout), [true, true, false]);
+    assert_eq!(gap_drop(&mut layout, 1), InsertWorkspace::NewAt(len));
+}
+
+#[test]
+fn overview_gap_drop_among_extra_workspaces_inserts() {
+    let mut layout = check_ops([
+        Op::AddOutput(1),
+        named_ws(1),
+        Op::FocusWorkspaceDown,
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::FocusWorkspaceDown,
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::ToggleOverview,
+        Op::CompleteAnimations,
+    ]);
+    assert_eq!(names(&layout), [true, false, false, false]);
+    assert_eq!(gap_drop(&mut layout, 2), InsertWorkspace::NewAt(2));
+    assert_eq!(gap_drop(&mut layout, 1), InsertWorkspace::NewAt(1));
+}
+
+#[test]
+fn move_unnamed_workspace_to_output_goes_after_named() {
+    let layout = check_ops([
+        Op::AddOutput(1),
+        named_ws(1),
+        named_ws(2),
+        Op::FocusWorkspace(0),
+        Op::AddOutput(2),
+        Op::FocusOutput(2),
+        Op::AddWindow {
+            params: TestWindowParams::new(0),
+        },
+        Op::MoveWorkspaceToOutput(1),
+    ]);
+    let mon = layout.monitors().find(|m| m.output_name() == "output1").unwrap();
+    let names: Vec<_> = mon.workspaces.iter().map(|ws| ws.name().is_some()).collect();
+    assert_eq!(names, [true, true, false, false]);
+    assert!(mon.workspaces[2].has_windows());
+}
