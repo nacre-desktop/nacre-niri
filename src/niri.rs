@@ -4534,6 +4534,12 @@ impl Niri {
         };
 
         self.layout.refresh(layout_is_active);
+        // Nacre: a layer-shell surface holding keyboard focus (the launcher, a drawer) keeps the
+        // focused window's ring and border drawn active, like the fullscreen modes above, while the
+        // window itself stays not activated: keys go to the panel, so no app shows a stray caret.
+        if matches!(self.keyboard_focus, KeyboardFocus::LayerShell { .. }) {
+            self.layout.set_draws_active(true);
+        }
         self.refresh_layer_promotions();
     }
 

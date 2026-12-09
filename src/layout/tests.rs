@@ -3339,6 +3339,35 @@ fn interactive_resize_to_negative() {
 }
 
 #[test]
+fn layer_shell_focus_keeps_the_ring_drawn_active() {
+    // Nacre: while a layer-shell surface (a panel) holds keyboard focus, the focused window keeps
+    // its active ring, but the window itself is not activated.
+    let ops = [
+        Op::AddOutput(1),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+        Op::Refresh { is_active: true },
+    ];
+    let mut layout = check_ops(ops);
+    let ring = |layout: &mut Layout<TestWindow>| {
+        layout.update_render_elements(None);
+        let ws = layout.active_workspace().unwrap();
+        ws.tiles().next().unwrap().focus_ring().color()
+    };
+    let active = ring(&mut layout);
+
+    layout.refresh(false);
+    let inactive = ring(&mut layout);
+    assert_ne!(active, inactive);
+
+    layout.set_draws_active(true);
+    assert_eq!(ring(&mut layout), active);
+    let (_, win) = layout.windows().next().unwrap();
+    assert!(!win.0.pending_activated.get());
+}
+
+#[test]
 fn windows_on_other_workspaces_remain_activated() {
     let ops = [
         Op::AddOutput(3),

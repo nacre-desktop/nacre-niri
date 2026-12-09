@@ -380,6 +380,10 @@ pub struct Layout<W: LayoutElement> {
     /// This normally indicates that the layout has keyboard focus, but not always. E.g. when the
     /// screenshot UI is open, it keeps the layout drawing as active.
     is_active: bool,
+    /// Nacre: whether the focused tile draws its focus ring and border as active. `refresh()` sets
+    /// it to `is_active`; it is also raised while a layer-shell surface (a Nacre panel) holds
+    /// keyboard focus: the window keeps its active ring while the app is told it isn't activated.
+    draws_active: bool,
     /// Map from monitor name to id of its last active workspace.
     ///
     /// This data is stored upon monitor removal and is used to restore the active workspace when
@@ -778,6 +782,7 @@ impl<W: LayoutElement> Layout<W> {
             collection_switch: None,
             collection_switch_pending: None,
             is_active: true,
+            draws_active: true,
             last_active_workspace_id: HashMap::new(),
             interactive_move: None,
             defer_collection_cleanup: false,
@@ -825,6 +830,7 @@ impl<W: LayoutElement> Layout<W> {
             collection_switch: None,
             collection_switch_pending: None,
             is_active: true,
+            draws_active: true,
             last_active_workspace_id: HashMap::new(),
             interactive_move: None,
             defer_collection_cleanup: false,
@@ -3714,7 +3720,7 @@ impl<W: LayoutElement> Layout<W> {
 
         for (idx, mon) in monitors.iter_mut().enumerate() {
             if output.is_none_or(|output| mon.output == *output) {
-                let is_active = self.is_active
+                let is_active = self.draws_active
                     && idx == *active_monitor_idx
                     && !matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_)));
                 mon.set_overview_progress(self.overview_progress.as_ref());
@@ -5994,6 +6000,12 @@ impl<W: LayoutElement> Layout<W> {
             });
     }
 
+    /// Nacre: draw the focused tile's ring and border as active without activating the window
+    /// (call after `refresh()`, which resets it to `is_active`).
+    pub fn set_draws_active(&mut self, draws_active: bool) {
+        self.draws_active = draws_active;
+    }
+
     pub fn refresh(&mut self, is_active: bool) {
         let _span = tracy_client::span!("Layout::refresh");
         self.flush_deferred_collection_retention();
@@ -6016,6 +6028,7 @@ impl<W: LayoutElement> Layout<W> {
         self.clean_up_collections();
 
         self.is_active = is_active;
+        self.draws_active = is_active;
 
         let mut ongoing_scrolling_dnd = self.dnd.is_some().then_some(true);
 

@@ -258,6 +258,11 @@ impl FocusRing {
         }
     }
 
+    #[cfg(test)]
+    pub fn color(&self) -> smithay::backend::renderer::Color32F {
+        self.buffers[0].color()
+    }
+
     pub fn width(&self) -> f64 {
         self.config.width
     }
