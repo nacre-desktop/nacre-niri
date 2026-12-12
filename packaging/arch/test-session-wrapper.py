@@ -10,7 +10,12 @@ ROOT = Path(__file__).resolve().parent
 WRAPPER = ROOT / "nacre-niri-session"
 
 
-def run(active="", start_fails=False, reset_fails=False, with_nacre=False, no_config=False, overlay=False):
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def run(active="", start_fails=False, reset_fails=False, with_nacre=False, no_config=False, overlay=False, packaged=False):
     with tempfile.TemporaryDirectory(prefix="nacre-niri-session-") as temp:
         root = Path(temp)
         home = root / "home"
@@ -18,6 +23,20 @@ def run(active="", start_fails=False, reset_fails=False, with_nacre=False, no_co
         home.mkdir()
         bindir.mkdir()
         log = root / "calls"
+        # A copy whose packaged-Nacre paths point into this folder: never the host's installed Nacre.
+        nacre, marker = bindir / "nacre", root / "package.json.installed"
+        text = WRAPPER.read_text()
+        for real, fake in (("/usr/bin/nacre ]", f"{nacre} ]"), ("/usr/bin/nacre session", f"{nacre} session"),
+                           ("/usr/share/nacre/package.json.installed", str(marker))):
+            check(text.count(real) == 1, f"wrapper no longer names {real} once")
+            text = text.replace(real, fake)
+        wrapper = root / "nacre-niri-session"
+        wrapper.write_text(text)
+        wrapper.chmod(0o755)
+        if packaged:
+            marker.write_text("{}\n")
+            nacre.write_text("#!/bin/sh\nprintf 'nacre|%s\\n' \"$*\" >> \"$TEST_LOG\"\n")
+            nacre.chmod(0o755)
         config = home / (
             ".local/share/nacre/niri-on-pc/session/config/config.kdl"
             if with_nacre
@@ -70,14 +89,9 @@ def run(active="", start_fails=False, reset_fails=False, with_nacre=False, no_co
         }
         env.pop("MANAGERPID", None)
         env.pop("SYSTEMD_EXEC_PID", None)
-        result = subprocess.run([str(WRAPPER)], env=env, check=False)
+        result = subprocess.run([str(wrapper)], env=env, check=False)
         calls = log.read_text().splitlines() if log.exists() else []
         return result.returncode, calls, env_niri_config
-
-
-def check(condition, message):
-    if not condition:
-        raise AssertionError(message)
 
 
 for unit in ("graphical-session.target", "niri.service", "nacre-niri.service"):
@@ -128,4 +142,10 @@ for prepared in (False, True):
     check(any(f"NIRI_CONFIG={config}" in call for call in calls
               if "import-environment" in call or call.startswith("uwsm|")),
           f"fork overlay was not selected: {calls}")
-print("PASS: active-session guards, renamed units, config fallback and overlay preference, error cleanup, unloaded units without UWSM, UWSM config launch")
+# Packaged Nacre: `nacre session nacre-niri` repairs the session files and puts the lock shim on PATH.
+code, calls, _ = run(packaged=True)
+check(code == 0 and calls == [c for c in calls if c.startswith("systemctl|--user -q is-active")] + ["nacre|session nacre-niri"],
+      f"packaged Nacre did not own the session start: {code}, {calls}")
+code, calls, _ = run(active="niri.service", packaged=True)
+check(code != 0 and not any(c.startswith("nacre|") for c in calls), f"packaged start skipped the active-session guard: {calls}")
+print("PASS: packaged Nacre start, active-session guards, renamed units, config fallback and overlay preference, error cleanup, unloaded units without UWSM, UWSM config launch")

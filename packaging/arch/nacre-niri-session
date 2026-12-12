@@ -28,6 +28,12 @@ if command -v systemctl >/dev/null 2>&1; then
     fi
 fi
 
+# Packaged Nacre starts the same uwsm session itself, after repairing the session files
+# a plain package upgrade left behind and putting its lock shim on PATH.
+if [ -x /usr/bin/nacre ] && [ -f /usr/share/nacre/package.json.installed ]; then
+    exec /usr/bin/nacre session nacre-niri
+fi
+
 if [ ! -f "$config" ]; then
     echo 'Generate the Nacre Niri session config before choosing nacre-niri.' >&2
     exit 1
