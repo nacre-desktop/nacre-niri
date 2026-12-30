@@ -14,7 +14,7 @@ _commit=${_commit:-$(git rev-parse --verify HEAD)}
 source=("nacre-niri::git+https://github.com/nacre-desktop/nacre-niri.git#commit=${_commit}"
         'nacre-niri-session' 'nacre-niri-fork.desktop')
 sha256sums=('SKIP'
-            '820cad0097e478bf7ac914a64df6f2c2d4bb0f17831f2f0b96a8253edb368080'
+            'e40fda2e6c0a3ea4c6f0d2c8169f9a804c2ba20c64c67772522fd7be48279687'
             '33b55bfedc42a061818b329f75aea93113da8501574ca033bc5c1f2298ff036e')
 # Keep stock niri available for rollback; systemd owns the fallback units and Bash runs the wrapper.
 depends=('niri>=26.04' 'systemd' 'bash' 'cairo' 'glib2' 'glibc' 'libdisplay-info' 'libgcc' 'libinput' 'libpipewire' 'libxkbcommon' 'mesa' 'pango' 'pixman' 'seatd' 'systemd-libs')

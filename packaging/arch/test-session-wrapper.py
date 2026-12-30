@@ -129,7 +129,7 @@ check(any("--user daemon-reload" in call for call in calls[:starts[0]]),
       f"did not reload user units before starting without UWSM: {calls}")
 code, calls, config = run(with_nacre=True)
 uwsm_call = next((call for call in calls if call.startswith("uwsm|")), "")
-check(code == 0 and f"uwsm|start -e -D niri -- /usr/bin/nacre-niri --session --config {config}" in uwsm_call,
+check(code == 0 and f"uwsm|start -g -1 -e -D niri -- /usr/bin/nacre-niri --session --config {config}" in uwsm_call,
       f"shared-config UWSM launch failed: {code}, {calls}")
 check(f"NIRI_CONFIG={config}" in uwsm_call and "NACRE_COMPOSITOR=niri" in uwsm_call,
       f"lost Nacre session environment: {calls}")

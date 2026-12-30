@@ -28,6 +28,10 @@ an overview workspace shadow) and the layer rules for `nacre-background` and
 `bead-wallpaper*` (placed within the backdrop) and `nacre-topbar` and friends.
 These are ordinary upstream config and work on stock niri.
 
+Without `debug { render-drm-device }`, and when no GPU has `boot_vga` set to 1, the fork
+renders on the GPU that drives the connected built-in panel (eDP, LVDS or DSI). Upstream takes
+the first card, which on some hybrid laptops is a discrete GPU with no screen attached.
+
 ## Bind actions
 
 Added actions you can put in `binds { }`:
