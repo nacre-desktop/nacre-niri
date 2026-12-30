@@ -63,7 +63,8 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 
 if command -v uwsm >/dev/null 2>&1; then
-    exec uwsm start -e -D niri -- /usr/bin/nacre-niri --session --config "$config"
+    # -g -1: don't hold a black screen for up to 60 s while graphical.target waits for a slow boot unit.
+    exec uwsm start -g -1 -e -D niri -- /usr/bin/nacre-niri --session --config "$config"
 fi
 
 if command -v systemctl >/dev/null 2>&1; then

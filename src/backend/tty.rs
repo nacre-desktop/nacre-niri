@@ -4,7 +4,7 @@ use std::fmt::Write;
 use std::iter::zip;
 use std::num::NonZeroU64;
 use std::os::fd::{AsFd, OwnedFd};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -466,9 +466,13 @@ impl Tty {
         let (primary_node, primary_render_node) = primary_node_from_config(&config.borrow())
             .ok_or(())
             .or_else(|()| {
-                let primary_gpu_path = udev::primary_gpu(&seat_name)
-                    .context("error getting the primary GPU")?
-                    .context("couldn't find a GPU")?;
+                let gpus = udev::all_gpus(&seat_name).unwrap_or_default();
+                let primary_gpu_path = match laptop_panel_gpu(Path::new("/sys/class/drm"), &gpus) {
+                    Some(path) => path,
+                    None => udev::primary_gpu(&seat_name)
+                        .context("error getting the primary GPU")?
+                        .context("couldn't find a GPU")?,
+                };
                 let primary_node = DrmNode::from_path(primary_gpu_path)
                     .context("error opening the primary GPU DRM node")?;
                 let primary_render_node = primary_node
@@ -2739,6 +2743,38 @@ impl GammaProps {
     }
 }
 
+/// The GPU that drives the connected built-in panel, when no GPU is marked as the boot display.
+///
+/// On some hybrid laptops neither GPU has `boot_vga` set to 1. The fallback is then the first card,
+/// which can be a discrete GPU with no screen attached.
+fn laptop_panel_gpu(sysfs_drm: &Path, gpus: &[PathBuf]) -> Option<PathBuf> {
+    let reads = |path: PathBuf, value: &str| {
+        std::fs::read_to_string(path).is_ok_and(|text| text.trim() == value)
+    };
+    let card = |gpu: &PathBuf| Some(gpu.file_name()?.to_str()?.to_owned());
+
+    let is_boot_gpu = |card: String| reads(sysfs_drm.join(card).join("device/boot_vga"), "1");
+    if gpus.iter().filter_map(card).any(is_boot_gpu) {
+        return None;
+    }
+
+    let connectors: Vec<_> = std::fs::read_dir(sysfs_drm).ok()?.flatten().collect();
+    let has_panel = |gpu: &&PathBuf| {
+        card(gpu).is_some_and(|card| {
+            connectors.iter().any(|connector| {
+                let name = connector.file_name();
+                let kind = name.to_str().and_then(|name| name.strip_prefix(&card));
+                kind.is_some_and(|kind| {
+                    ["-eDP-", "-LVDS-", "-DSI-"]
+                        .iter()
+                        .any(|panel| kind.starts_with(panel))
+                }) && reads(connector.path().join("status"), "connected")
+            })
+        })
+    };
+    gpus.iter().find(has_panel).cloned()
+}
+
 fn primary_node_from_render_node(path: &Path) -> Option<(DrmNode, DrmNode)> {
     match DrmNode::from_path(path) {
         Ok(node) => {
@@ -3452,7 +3488,33 @@ mod tests {
     use niri_config::output::Modeline;
     use niri_ipc::{HSyncPolarity, VSyncPolarity};
 
-    use crate::backend::tty::{calculate_drm_mode_from_modeline, calculate_mode_cvt};
+    use crate::backend::tty::{
+        calculate_drm_mode_from_modeline, calculate_mode_cvt, laptop_panel_gpu,
+    };
+
+    #[test]
+    fn laptop_panel_gpu_is_used_only_without_a_boot_gpu() {
+        let sysfs = std::env::temp_dir().join(format!("niri-panel-gpu-{}", std::process::id()));
+        let write = |path: &str, value: &str| {
+            let path = sysfs.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, value).unwrap();
+        };
+        let gpus = ["/dev/dri/card0", "/dev/dri/card1"].map(std::path::PathBuf::from);
+
+        write("card0/device/boot_vga", "0\n");
+        write("card0-HDMI-A-1/status", "connected\n");
+        write("card1-eDP-1/status", "disconnected\n");
+        assert_eq!(laptop_panel_gpu(&sysfs, &gpus), None);
+
+        write("card1-eDP-1/status", "connected\n");
+        assert_eq!(laptop_panel_gpu(&sysfs, &gpus), Some(gpus[1].clone()));
+
+        write("card0/device/boot_vga", "1\n");
+        assert_eq!(laptop_panel_gpu(&sysfs, &gpus), None);
+
+        std::fs::remove_dir_all(sysfs).unwrap();
+    }
 
     #[test]
     fn test_calculate_drmmode_from_modeline() {
