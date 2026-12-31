@@ -14,7 +14,9 @@ empty slots targeted by remembered window rules remain available. Config-declare
 are reconciled first in config order through a separate configured-origin alias. If a configured
 `work` desk is renamed to `research`, the saved `research` name remains visible while a later
 `work` declaration attaches to that same stack without creating a duplicate. Persisted user-named
-collections that are absent from config follow them in saved order. Explicit window rules such as
+collections that are absent from config follow them in saved order. An unnamed collection is not
+saved. At startup an output without a saved collection of its own therefore gets a new one, placed
+first, rather than a user-named collection that was beside it. Explicit window rules such as
 `open-on-workspace` and `open-on-output` take precedence over remembered window placement.
 
 Window rules require an app-id, optionally include an exact title, and point to a named collection

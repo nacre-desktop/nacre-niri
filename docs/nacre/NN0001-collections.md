@@ -39,7 +39,8 @@ recently focused hidden collection. If no focus-history entry is available, it
 reuses another hidden collection in registry order, including an unused configured
 collection. The first output still receives the first unassigned configured
 collection when there is no recent use. A new empty collection is created only
-when no hidden collection is available. Reuse does not change the selected
+when no hidden collection is available, or only user-named ones restored at startup and not shown
+since. Reuse does not change the selected
 collection's original-output identity.
 Workspace-level original-output behavior remains available to upstream explicit
 workspace-to-output actions; collection restoration uses collection identity.

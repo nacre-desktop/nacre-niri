@@ -28,6 +28,8 @@ pub(super) struct Collection<W: LayoutElement> {
     pub user_named: bool,
     /// Config declaration that originally created this collection, if any.
     pub configured_name: Option<String>,
+    /// Read back from the state file at startup.
+    pub restored: bool,
 }
 
 impl<W: LayoutElement> Collection<W> {
@@ -42,6 +44,7 @@ impl<W: LayoutElement> Collection<W> {
             persistent,
             user_named: false,
             configured_name: None,
+            restored: false,
         }
     }
 
@@ -565,6 +568,11 @@ impl<W: LayoutElement> Layout<W> {
         } else {
             None
         };
+        // A saved stack that the user named, does not belong to this output and was not shown since
+        // login. It was beside this output's own stack, which is not saved while it has no name,
+        // and must not take its place.
+        let is_side_stack =
+            |c: &Collection<W>| c.restored && c.user_named && c.configured_name.is_none();
         // Preserve configured ordering and first-home assignment when there is no MRU desk.
         let initial_config_id = if home_id.is_none()
             && recent_hidden_id.is_none()
@@ -572,7 +580,7 @@ impl<W: LayoutElement> Layout<W> {
         {
             self.collections
                 .iter()
-                .find(|c| c.original_output.is_none() && c.persistent)
+                .find(|c| c.original_output.is_none() && c.persistent && !is_side_stack(c))
                 .map(|c| c.id)
         } else {
             None
@@ -582,9 +590,10 @@ impl<W: LayoutElement> Layout<W> {
                 self.collections
                     .iter()
                     .find(|collection| {
-                        !self
-                            .monitors()
-                            .any(|monitor| monitor.collection_id == Some(collection.id))
+                        !is_side_stack(collection)
+                            && !self
+                                .monitors()
+                                .any(|monitor| monitor.collection_id == Some(collection.id))
                     })
                     .map(|collection| collection.id)
             } else {
@@ -596,7 +605,14 @@ impl<W: LayoutElement> Layout<W> {
             .or(recent_hidden_id)
             .or(initial_config_id)
             .or(fallback_hidden_id)
-            .unwrap_or_else(|| self.new_collection(None, Some(name.clone()), false));
+            .unwrap_or_else(|| {
+                let id = self.new_collection(None, Some(name.clone()), false);
+                if !had_outputs && self.collections.iter().any(is_side_stack) {
+                    // The output's own stack comes before the ones made beside it.
+                    self.collections.rotate_right(1);
+                }
+                id
+            });
         // Only the initial configured workspaces retain upstream startup output routing.
         // Established collection stacks stay intact during subsequent hotplug.
         let pending = self.collection_pending_workspaces.clone();
