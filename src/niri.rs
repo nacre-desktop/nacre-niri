@@ -4940,7 +4940,10 @@ impl Niri {
                         push(elem.into())
                     });
             }
-            let switch_workspace = self.layout.collection_switch_render_workspace(output);
+            // All stacks are drawn as columns there, the outgoing one included.
+            let switch_workspace = (!self.layout.stacks_view_is_shown())
+                .then(|| self.layout.collection_switch_render_workspace(output))
+                .flatten();
             mon.render_workspaces(
                 ctx.r(),
                 focus_ring,
@@ -5006,7 +5009,10 @@ impl Niri {
                         push(elem.into())
                     });
             }
-            let switch_workspace = self.layout.collection_switch_render_workspace(output);
+            // All stacks are drawn as columns there, the outgoing one included.
+            let switch_workspace = (!self.layout.stacks_view_is_shown())
+                .then(|| self.layout.collection_switch_render_workspace(output))
+                .flatten();
             mon.render_workspaces(
                 ctx.r(),
                 focus_ring,

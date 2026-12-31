@@ -573,7 +573,9 @@ impl State {
                 if matches!(res, FilterResult::Forward) {
                     // If we didn't find any bind, try other hardcoded keys.
                     if this.niri.keyboard_focus.is_overview() && pressed {
-                        if let Some(bind) = raw.and_then(|raw| hardcoded_overview_bind(raw, *mods))
+                        let stacks = this.niri.layout.stacks_view_is_open();
+                        if let Some(bind) =
+                            raw.and_then(|raw| hardcoded_overview_bind(raw, *mods, stacks))
                         {
                             this.niri.suppressed_keys.insert(key_code);
                             return FilterResult::Intercept(Some(bind));
@@ -2455,6 +2457,22 @@ impl State {
             Action::StopCast(session_id) => {
                 self.niri.stop_cast(CastSessionId::from(session_id));
             }
+            Action::ToggleCollectionsView => {
+                self.niri.layout.toggle_stacks_view();
+                self.niri.queue_redraw_all();
+            }
+            Action::CancelCollectionsView => {
+                self.niri.layout.cancel_stacks_view();
+                self.niri.queue_redraw_all();
+            }
+            Action::RemoveCollection(reference) => {
+                if self.niri.layout.remove_collection(reference.as_ref()) {
+                    self.maybe_warp_cursor_to_focus();
+                    self.niri.layer_shell_on_demand_focus = None;
+                    self.niri.queue_redraw_all();
+                    self.ipc_refresh_layout();
+                }
+            }
             Action::ToggleOverview => {
                 self.niri.layout.toggle_overview();
                 self.niri.queue_redraw_all();
@@ -3350,6 +3368,9 @@ impl State {
             let should_handle = should_handle_in_overview
                 || is_mru_open
                 || self.niri.mods_with_wheel_binds.contains(&modifiers);
+            let stacks_wheel = should_handle_in_overview
+                && modifiers.is_empty()
+                && self.niri.layout.stacks_view_is_open();
             if should_handle {
                 let horizontal = horizontal_amount_v120.unwrap_or(0.);
                 let ticks = self.niri.horizontal_wheel_tracker.accumulate(horizontal);
@@ -3361,7 +3382,11 @@ impl State {
                                     trigger: Trigger::WheelScrollLeft,
                                     modifiers: Modifiers::empty(),
                                 },
-                                action: Action::FocusColumnLeftUnderMouse,
+                                action: if stacks_wheel {
+                                    Action::FocusCollectionPrevious
+                                } else {
+                                    Action::FocusColumnLeftUnderMouse
+                                },
                                 repeat: true,
                                 cooldown: None,
                                 allow_when_locked: false,
@@ -3373,7 +3398,11 @@ impl State {
                                     trigger: Trigger::WheelScrollRight,
                                     modifiers: Modifiers::empty(),
                                 },
-                                action: Action::FocusColumnRightUnderMouse,
+                                action: if stacks_wheel {
+                                    Action::FocusCollectionNext
+                                } else {
+                                    Action::FocusColumnRightUnderMouse
+                                },
                                 repeat: true,
                                 cooldown: None,
                                 allow_when_locked: false,
@@ -3422,7 +3451,11 @@ impl State {
                                 trigger: Trigger::WheelScrollUp,
                                 modifiers: Modifiers::empty(),
                             },
-                            action: Action::FocusWorkspaceUpUnderMouse,
+                            action: if stacks_wheel {
+                                Action::FocusCollectionPrevious
+                            } else {
+                                Action::FocusWorkspaceUpUnderMouse
+                            },
                             repeat: true,
                             cooldown: Some(Duration::from_millis(50)),
                             allow_when_locked: false,
@@ -3434,7 +3467,11 @@ impl State {
                                 trigger: Trigger::WheelScrollDown,
                                 modifiers: Modifiers::empty(),
                             },
-                            action: Action::FocusWorkspaceDownUnderMouse,
+                            action: if stacks_wheel {
+                                Action::FocusCollectionNext
+                            } else {
+                                Action::FocusWorkspaceDownUnderMouse
+                            },
                             repeat: true,
                             cooldown: Some(Duration::from_millis(50)),
                             allow_when_locked: false,
@@ -5011,14 +5048,33 @@ fn allowed_during_screenshot(action: &Action) -> bool {
     )
 }
 
-fn hardcoded_overview_bind(raw: Keysym, mods: ModifiersState) -> Option<Bind> {
+fn hardcoded_overview_bind(raw: Keysym, mods: ModifiersState, stacks: bool) -> Option<Bind> {
     let mods = modifiers_from_state(mods);
-    if !mods.is_empty() {
+    let back = stacks && raw == Keysym::Tab && mods == Modifiers::SHIFT;
+    if !mods.is_empty() && !back {
         return None;
     }
 
     let mut repeat = true;
     let action = match raw {
+        // The view of all stacks (NN0056).
+        Keysym::Tab if back => Action::FocusCollectionPrevious,
+        Keysym::Left if stacks => Action::FocusCollectionPrevious,
+        Keysym::Right | Keysym::Tab if stacks => Action::FocusCollectionNext,
+        Keysym::Up if stacks => Action::FocusWorkspaceUp,
+        Keysym::Down if stacks => Action::FocusWorkspaceDown,
+        Keysym::Escape if stacks => {
+            repeat = false;
+            Action::CancelCollectionsView
+        }
+        Keysym::n if stacks => {
+            repeat = false;
+            Action::CreateCollection(None)
+        }
+        Keysym::Delete if stacks => {
+            repeat = false;
+            Action::RemoveCollection(None)
+        }
         Keysym::Escape | Keysym::Return => {
             repeat = false;
             Action::ToggleOverview

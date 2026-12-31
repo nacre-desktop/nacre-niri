@@ -915,3 +915,111 @@ fn geometry_fixture(collections: bool, with_side_columns: bool) -> Fixture {
     fixture.niri().layout.open_overview();
     fixture
 }
+
+/// All stacks at once: every stack is drawn on screen, at rest and while they rotate.
+/// `NACRE_STACKS_VIEW_DIR` saves the frames as pictures.
+#[test]
+fn egl_stacks_view_draws_every_stack() {
+    let mut config = Config::parse_mem("output \"headless-1\" { scale 1.0; }").unwrap();
+    config.layout.collections.enabled = true;
+    config.hotkey_overlay.skip_at_startup = true;
+    let mut fixture = Fixture::with_config(config);
+    fixture
+        .niri_state()
+        .backend
+        .headless()
+        .add_renderer()
+        .unwrap();
+    fixture.add_output(1, (1920, 1080));
+    let client = fixture.add_client();
+    let half = u32::MAX / 2;
+    let colors = [
+        [u32::MAX, half, half],
+        [half, u32::MAX, half],
+        [half, half, u32::MAX],
+        [u32::MAX, u32::MAX, half],
+        [half, u32::MAX, u32::MAX],
+    ];
+    for (index, color) in colors.iter().enumerate() {
+        if index > 0 {
+            let name = ["", "Work", "Nacre", "School", "Music"][index];
+            fixture.niri().layout.create_collection(Some(name.into()));
+        }
+        for width in [900, 700].into_iter().take(1 + index % 2) {
+            colored_window(&mut fixture, client, width, *color);
+        }
+    }
+    let first = fixture.niri().layout.collections()[0].id;
+    fixture
+        .niri()
+        .layout
+        .focus_collection(&niri_config::WorkspaceReference::Id(first));
+    // Give the first stack a second workspace, shown, so that a name also has to clear a row above.
+    fixture.niri().layout.switch_workspace_down();
+    colored_window(&mut fixture, client, 800, colors[0]);
+    fixture.niri_complete_animations();
+    set_time(fixture.niri(), Duration::ZERO);
+    fixture.niri().layout.toggle_stacks_view();
+    let mut millis = 0;
+    for (name, rotate, step) in [("rest", false, 5_000), ("rotating", true, 120)] {
+        if rotate {
+            fixture.niri().layout.focus_collection_next();
+        }
+        millis += step;
+        set_time(fixture.niri(), Duration::from_millis(millis));
+        fixture.niri().advance_animations();
+        let (elements, scale) = output_elements(&mut fixture, 1);
+        let size = fixture.niri_output(1).current_mode().unwrap().size;
+        let pixels = fixture
+            .niri_state()
+            .backend
+            .with_primary_renderer(|renderer| {
+                render_pixels(
+                    renderer,
+                    size,
+                    Scale::from(scale),
+                    Transform::Normal,
+                    Fourcc::Abgr8888,
+                    elements.iter().rev(),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        if let Some(dir) = std::env::var_os("NACRE_STACKS_VIEW_DIR") {
+            let path = std::path::Path::new(&dir).join(format!("stacks-{name}.png"));
+            let file = std::fs::File::create(path).unwrap();
+            crate::utils::write_png_rgba8(file, size.w as u32, size.h as u32, &pixels).unwrap();
+        }
+        for color in colors {
+            let want = color.map(|c| if c == half { 127_i32 } else { 255 });
+            let drawn = pixels
+                .chunks_exact(4)
+                .filter(|p| (0..3).all(|i| (i32::from(p[i]) - want[i]).abs() < 6))
+                .count();
+            assert!(drawn > 2_000, "{name}: {want:?} covers {drawn} pixels");
+        }
+    }
+}
+
+fn colored_window(
+    fixture: &mut Fixture,
+    client: super::client::ClientId,
+    width: u16,
+    [r, g, b]: [u32; 3],
+) {
+    let surface = {
+        let window = fixture.client(client).create_window();
+        let surface = window.surface.clone();
+        window.commit();
+        surface
+    };
+    fixture.roundtrip(client);
+    let window = fixture.client(client).window(&surface);
+    let buffer = window
+        .spbm
+        .create_u32_rgba_buffer(r, g, b, u32::MAX, &window.qh, ());
+    window.surface.attach(Some(&buffer), 0, 0);
+    window.set_size(width, 1000);
+    window.ack_last_and_commit();
+    fixture.double_roundtrip(client);
+}

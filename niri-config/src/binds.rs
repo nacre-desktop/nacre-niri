@@ -387,6 +387,10 @@ pub enum Action {
     ClearDynamicCastTarget,
     #[knuffel(skip)]
     StopCast(u64),
+    ToggleCollectionsView,
+    #[knuffel(skip)]
+    CancelCollectionsView,
+    RemoveCollection(#[knuffel(argument)] Option<WorkspaceReference>),
     ToggleOverview,
     OpenOverview,
     CloseOverview,
@@ -760,6 +764,10 @@ impl From<niri_ipc::Action> for Action {
             }
             niri_ipc::Action::ClearDynamicCastTarget {} => Self::ClearDynamicCastTarget,
             niri_ipc::Action::StopCast { session_id } => Self::StopCast(session_id),
+            niri_ipc::Action::ToggleCollectionsView {} => Self::ToggleCollectionsView,
+            niri_ipc::Action::RemoveCollection { reference } => {
+                Self::RemoveCollection(reference.map(WorkspaceReference::from))
+            }
             niri_ipc::Action::ToggleOverview {} => Self::ToggleOverview,
             niri_ipc::Action::OpenOverview {} => Self::OpenOverview,
             niri_ipc::Action::CloseOverview {} => Self::CloseOverview,

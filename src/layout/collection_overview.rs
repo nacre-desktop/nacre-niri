@@ -23,6 +23,7 @@ use super::workspace::{Workspace, WorkspaceAddWindowTarget, WorkspaceId, Workspa
 use super::{
     ActivateWindow, HitType, InteractiveMoveData, InteractiveMoveState, Layout, LayoutElement,
 };
+use crate::animation::Animation;
 use crate::niri_render_elements;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
@@ -131,6 +132,45 @@ struct PreviewTexture {
     buffer: TextureBuffer<GlesTexture>,
 }
 
+/// The overview zoomed out until every stack fits (NN0056).
+#[derive(Debug)]
+pub(super) struct StacksView {
+    /// Overview zoom, moving to `zoom_to`.
+    zoom: Animation,
+    zoom_to: f64,
+    /// The stack shown when the view opened; cancelling returns to it.
+    origin: Option<u64>,
+    /// Which side a stack exactly opposite the shown one is drawn on. It follows the last
+    /// rotation, so that the stack just left stays where it went.
+    opposite_left: bool,
+}
+
+impl StacksView {
+    pub(super) fn is_animating(&self) -> bool {
+        !self.zoom.is_done()
+    }
+}
+
+const HINT_ID: u64 = u64::MAX - 1;
+const STACKS_HINT: &str =
+    "← →  Rotate     ↑ ↓  Workspace     Enter  Open     N  New     Del  Remove     Esc  Back";
+
+/// Space between two stacks in the overview.
+const COLUMN_GAP: f64 = 24.;
+
+/// The zoom at which `count` stacks fit across `width` with the active one in the middle. Past five
+/// the outer ones stay off-screen until rotated to, so that a preview never gets too small to
+/// recognise.
+fn stacks_fit_zoom(count: usize, width: f64, normal: f64) -> f64 {
+    const MARGIN: f64 = 32.;
+    const SMALLEST: f64 = 0.18;
+    let columns = (count / 2 * 2 + 1) as f64;
+    let fit = (width - 2. * MARGIN - (columns - 1.) * COLUMN_GAP) / (columns * width.max(1.));
+    let normal = normal.clamp(0.0001, 0.75);
+    let largest = normal * 0.7;
+    fit.clamp(SMALLEST.min(largest), largest)
+}
+
 pub(super) struct Preview<'a, W: LayoutElement> {
     pub(super) id: u64,
     pub(super) workspace: &'a Workspace<W>,
@@ -140,6 +180,113 @@ pub(super) struct Preview<'a, W: LayoutElement> {
 }
 
 impl<W: LayoutElement> Layout<W> {
+    pub(super) fn stacks_zoom(&self) -> Option<f64> {
+        self.stacks_view.as_ref().map(|view| view.zoom.value())
+    }
+
+    pub fn stacks_view_is_open(&self) -> bool {
+        self.stacks_view.is_some() && self.overview_open
+    }
+
+    /// Whether the overview draws all stacks, also while it closes.
+    pub fn stacks_view_is_shown(&self) -> bool {
+        self.stacks_view.is_some()
+    }
+
+    fn stacks_zoom_target(&self) -> f64 {
+        let normal = self.options.overview.zoom;
+        let shown = self.monitors().count();
+        let count = (self.collections.len() + usize::from(self.scratchpad.has_windows()) + 1)
+            .saturating_sub(shown)
+            .max(1);
+        self.monitors()
+            .map(|monitor| stacks_fit_zoom(count, output_size(monitor.output()).w, normal))
+            .reduce(f64::min)
+            .unwrap_or(normal)
+    }
+
+    fn animate_stacks_zoom(&self, from: f64, to: f64) -> Animation {
+        let config = self.options.animations.overview_open_close.0;
+        Animation::new(self.clock.clone(), from, to, 0., config)
+    }
+
+    /// Open the overview zoomed out to all stacks, zoom an open overview out to them, or close this
+    /// view.
+    pub fn toggle_stacks_view(&mut self) {
+        if !self.options.layout.collections.enabled || self.stacks_view_is_open() {
+            self.toggle_overview();
+            return;
+        }
+        let to = self.stacks_zoom_target();
+        let from = match (self.stacks_zoom(), &self.overview_progress) {
+            (Some(zoom), _) => zoom,
+            (None, Some(_)) => self.options.overview.zoom.clamp(0.0001, 0.75),
+            (None, None) => to,
+        };
+        self.stacks_view = Some(StacksView {
+            zoom: self.animate_stacks_zoom(from, to),
+            zoom_to: to,
+            origin: self.active_monitor_ref().and_then(|m| m.collection_id),
+            opposite_left: false,
+        });
+        if self.overview_open {
+            self.collection_overview.clear();
+            self.set_monitors_overview_state();
+        } else {
+            self.toggle_overview();
+        }
+    }
+
+    /// Close the view of all stacks on the stack it was opened from.
+    pub fn cancel_stacks_view(&mut self) {
+        if !self.stacks_view_is_open() {
+            return;
+        }
+        if let Some(origin) = self.stacks_view.as_ref().and_then(|view| view.origin) {
+            self.focus_collection_animated(&niri_config::WorkspaceReference::Id(origin), None);
+        }
+        self.toggle_overview();
+    }
+
+    /// Drop the view once the overview has closed, and refit it when the number of stacks changes.
+    pub(super) fn advance_stacks_view(&mut self) {
+        if self.stacks_view.is_none() {
+            return;
+        }
+        if self.overview_progress.is_none() {
+            self.stacks_view = None;
+            return;
+        }
+        let to = self.stacks_zoom_target();
+        let refit = self
+            .stacks_view
+            .as_ref()
+            .filter(|view| self.overview_open && (view.zoom_to - to).abs() > 0.0001)
+            .map(|view| self.animate_stacks_zoom(view.zoom.value(), to));
+        if let (Some(zoom), Some(view)) = (refit, &mut self.stacks_view) {
+            view.zoom = zoom;
+            view.zoom_to = to;
+        }
+    }
+
+    pub(super) fn note_stacks_rotation(&mut self, offset: f64) {
+        if let Some(view) = &mut self.stacks_view {
+            if offset != 0. {
+                view.opposite_left = offset > 0.;
+            }
+        }
+    }
+
+    /// A stack switch slides by a whole output; between the previews of all stacks it is one
+    /// preview's step.
+    pub(super) fn stacks_switch_scale(&self, output: &Output) -> f64 {
+        if self.stacks_view.is_none() {
+            return 1.;
+        }
+        let width = output_size(output).w.max(1.);
+        (width * self.overview_zoom() + COLUMN_GAP) / width
+    }
+
     pub fn overview_prewarm_pending(&self, output: &Output) -> bool {
         self.collection_overview.active_prewarm_pending(output)
     }
@@ -436,7 +583,14 @@ impl<W: LayoutElement> Layout<W> {
                     .w;
                 (id, width)
             });
-        columns(ids, active, size, scale)
+        let mut columns = columns(ids, active, size, scale, self.stacks_view.is_some());
+        if let Some(view) = &self.stacks_view {
+            let offset = self
+                .monitor_for_output(output)
+                .map_or(0., |monitor| monitor.collection_switch_offset_x);
+            wrap_columns(&mut columns, active, offset, view.opposite_left, scale);
+        }
+        columns
     }
 
     pub(super) fn collection_previews(&self, output: &Output) -> Vec<Preview<'_, W>> {
@@ -820,7 +974,12 @@ impl<W: LayoutElement> Layout<W> {
                 })
                 .map(|c| c.id);
             if let Some(id) = collection {
-                self.focus_collection(&niri_config::WorkspaceReference::Id(id));
+                let reference = niri_config::WorkspaceReference::Id(id);
+                if self.stacks_view_is_open() {
+                    self.focus_collection_animated(&reference, None);
+                } else {
+                    self.focus_collection(&reference);
+                }
             }
         }
         if let Some(idx) = self
@@ -842,6 +1001,45 @@ impl<W: LayoutElement> Layout<W> {
         let crop = Rectangle::from_size(output_size(output)).to_physical_precise_round(scale);
         let active = self.collection_for_output(output);
         let columns = self.collection_columns(output);
+        let previews = self.collection_previews(output);
+        let stacks_view = self.stacks_view.is_some();
+        let alpha = self
+            .overview_progress
+            .as_ref()
+            .map_or(1., |progress| progress.value().clamp(0., 1.)) as f32;
+        let shown_top = self
+            .monitor_for_output(output)
+            .and_then(|monitor| monitor.workspaces_render_geo().next())
+            .map(|geo| geo.loc.y);
+        // In the view of all stacks a name sits right above its stack.
+        let name_center = |column: &ColumnGeometry| {
+            let top = if active == Some(column.id) {
+                shown_top
+            } else {
+                previews
+                    .iter()
+                    .filter(|preview| preview.id == column.id)
+                    .map(|preview| preview.geometry.loc.y)
+                    .reduce(f64::min)
+            };
+            let y = (top.unwrap_or(0.) - 32.).max(32.);
+            Point::from((column.bounds.loc.x + column.bounds.size.w / 2., y))
+        };
+        if stacks_view {
+            let size = output_size(output);
+            if let Some(hint) = self.collection_overview.pill(
+                ctx.renderer,
+                HINT_ID,
+                STACKS_HINT,
+                scale,
+                (size.w / 2., size.h - 40.).into(),
+                size.w - 32.,
+                false,
+                alpha,
+            ) {
+                push(hint.into());
+            }
+        }
         for collection in &self.collections {
             let Some(column) = columns.iter().find(|c| c.id == collection.id) else {
                 continue;
@@ -858,6 +1056,27 @@ impl<W: LayoutElement> Layout<W> {
                     )
                 })
             });
+            if stacks_view {
+                // Unnamed ones are numbered as in Nacre's desk menu.
+                let index = self.collections.iter().position(|c| c.id == collection.id);
+                let name = collection
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| format!("Desk {}", index.unwrap_or(0) + 1));
+                if let Some(label) = self.collection_overview.pill(
+                    ctx.renderer,
+                    collection.id,
+                    &name,
+                    scale,
+                    name_center(column),
+                    column.bounds.size.w,
+                    active == Some(collection.id),
+                    alpha,
+                ) {
+                    push(label.into());
+                }
+                continue;
+            }
             let text = if active == Some(collection.id) {
                 format!("● {name}")
             } else {
@@ -878,18 +1097,32 @@ impl<W: LayoutElement> Layout<W> {
             .iter()
             .find(|column| column.id == SCRATCHPAD_COLUMN_ID)
         {
-            if let Some(label) = self.collection_overview.label(
-                ctx.renderer,
-                SCRATCHPAD_COLUMN_ID,
-                "Scratchpad",
-                scale,
-                (column.bounds.loc.x, 24.).into(),
-                column.bounds.size.w,
-            ) {
+            let label = if stacks_view {
+                self.collection_overview.pill(
+                    ctx.renderer,
+                    SCRATCHPAD_COLUMN_ID,
+                    "Scratchpad",
+                    scale,
+                    name_center(column),
+                    column.bounds.size.w,
+                    false,
+                    alpha,
+                )
+            } else {
+                self.collection_overview.label(
+                    ctx.renderer,
+                    SCRATCHPAD_COLUMN_ID,
+                    "Scratchpad",
+                    scale,
+                    (column.bounds.loc.x, 24.).into(),
+                    column.bounds.size.w,
+                )
+            };
+            if let Some(label) = label {
                 push(label.into());
             }
         }
-        for preview in self.collection_previews(output) {
+        for preview in previews {
             // The collection currently shown on this output uses the monitor's normal render path
             // so its windows, workspace layers, shadows, hover behavior, and animation share one
             // transform. This function only renders hidden/detached side columns.
@@ -1343,6 +1576,106 @@ impl Overview {
             .retain(|output, _| outputs.contains(output));
     }
 
+    /// A line of text on a rounded background, centered on `center`.
+    #[allow(clippy::too_many_arguments)]
+    fn pill<R: NiriRenderer>(
+        &self,
+        renderer: &mut R,
+        id: u64,
+        text: &str,
+        scale: f64,
+        center: Point<f64, Logical>,
+        max_width: f64,
+        active: bool,
+        alpha: f32,
+    ) -> Option<PrimaryGpuTextureRenderElement> {
+        const PADDING: f64 = 14.;
+        const HEIGHT: f64 = 32.;
+        let max_text = (((max_width - 2. * PADDING) * scale).floor() as i32).max(1);
+        let key = (id, format!("{text}\0{max_text}\0{active}"), scale.to_bits());
+        let mut labels = self.labels.borrow_mut();
+        if labels.len() > 128 {
+            labels.clear();
+        }
+        if !labels.contains_key(&key) {
+            let mut font = pango::FontDescription::from_string("sans 15");
+            font.set_absolute_size(15. * scale * pango::SCALE as f64);
+            if active {
+                font.set_weight(pango::Weight::Bold);
+            }
+            let prepare = |cr: &cairo::Context| {
+                let layout = pangocairo::functions::create_layout(cr);
+                layout.set_font_description(Some(&font));
+                layout.set_single_paragraph_mode(true);
+                layout.set_text(text);
+                if layout.pixel_size().0 > max_text {
+                    layout.set_width(max_text * pango::SCALE);
+                    layout.set_ellipsize(pango::EllipsizeMode::End);
+                }
+                layout
+            };
+            let probe = ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
+            let (text_w, text_h) = prepare(&cairo::Context::new(&probe).ok()?).pixel_size();
+            let width = f64::from(text_w) + (2. * PADDING * scale).ceil();
+            let height = (HEIGHT * scale).ceil();
+            let surface =
+                ImageSurface::create(cairo::Format::ARgb32, width as i32, height as i32).ok()?;
+            let cr = cairo::Context::new(&surface).ok()?;
+            let radius = height / 2.;
+            let quarter = std::f64::consts::FRAC_PI_2;
+            cr.arc(width - radius, radius, radius, -quarter, quarter);
+            cr.arc(radius, radius, radius, quarter, 3. * quarter);
+            cr.close_path();
+            if active {
+                cr.set_source_rgba(1., 1., 1., 0.92);
+            } else {
+                cr.set_source_rgba(0., 0., 0., 0.55);
+            }
+            cr.fill().ok()?;
+            if active {
+                cr.set_source_rgba(0.08, 0.08, 0.1, 1.);
+            } else {
+                cr.set_source_rgba(1., 1., 1., 0.92);
+            }
+            cr.move_to(
+                (PADDING * scale).ceil(),
+                ((height - f64::from(text_h)) / 2.).round(),
+            );
+            pangocairo::functions::show_layout(&cr, &prepare(&cr));
+            drop(cr);
+            let size = (surface.width(), surface.height());
+            let data = surface.take_data().ok()?;
+            let buffer = TextureBuffer::from_memory(
+                renderer.as_gles_renderer(),
+                &data,
+                Fourcc::Argb8888,
+                size,
+                false,
+                scale,
+                Transform::Normal,
+                Vec::new(),
+            )
+            .ok()?;
+            labels.insert(key.clone(), buffer);
+        }
+        let buffer = labels[&key].clone();
+        let size = buffer.logical_size();
+        let location = Point::from((
+            round_logical_in_physical(scale, center.x - size.w / 2.),
+            round_logical_in_physical(scale, center.y - size.h / 2.),
+        ));
+        Some(PrimaryGpuTextureRenderElement(
+            TextureRenderElement::from_texture_buffer(
+                buffer,
+                location,
+                alpha,
+                None,
+                None,
+                Kind::Unspecified,
+            ),
+        ))
+    }
+
     fn label<R: NiriRenderer>(
         &self,
         renderer: &mut R,
@@ -1409,13 +1742,49 @@ pub(super) struct ColumnGeometry {
     pub bounds: Rectangle<f64, Logical>,
 }
 
+/// Slide the carousel by `offset`. Each stack is drawn on whichever side is then nearer to the
+/// middle, so that one going round the back changes sides at the edge of the view.
+fn wrap_columns(
+    columns: &mut [ColumnGeometry],
+    active: u64,
+    offset: f64,
+    opposite_left: bool,
+    scale: f64,
+) {
+    let Some(shown) = columns.iter().find(|c| c.id == active).map(|c| c.bounds) else {
+        return;
+    };
+    let turn = columns
+        .iter()
+        .map(|c| c.bounds.size.w + COLUMN_GAP)
+        .sum::<f64>();
+    let middle = shown.loc.x + shown.size.w / 2.;
+    for column in columns {
+        let mut x = column.bounds.loc.x + offset;
+        if column.id != active {
+            let from_middle = x + column.bounds.size.w / 2. - middle;
+            let other = from_middle - turn.copysign(from_middle);
+            // Rounding to pixels must not decide between two equally near sides.
+            let tied = (from_middle.abs() - other.abs()).abs() < 4.;
+            if (tied && (from_middle < 0.) != opposite_left)
+                || (!tied && other.abs() < from_middle.abs())
+            {
+                x += other - from_middle;
+            }
+        }
+        column.bounds.loc.x = round_logical_in_physical(scale, x);
+    }
+}
+
 /// Keep every collection at the native monitor workspace width, centered on the active
-/// collection and alternating other collections to either side.
+/// collection and alternating other collections to either side. A `carousel` keeps the list's order
+/// around the active one instead: the next collections to its right, the previous ones to its left.
 pub(super) fn columns(
     ids: impl IntoIterator<Item = (u64, f64)>,
     active: u64,
     size: Size<f64, Logical>,
     scale: f64,
+    carousel: bool,
 ) -> Vec<ColumnGeometry> {
     let mut ids: Vec<_> = ids.into_iter().collect();
     if ids.is_empty() {
@@ -1432,14 +1801,19 @@ pub(super) fn columns(
         }];
     }
     let active_left = round_logical_in_physical(scale, (size.w - active_width) / 2.);
-    let gap = if ids.len() > 1 { 24_f64 } else { 0. };
+    let last_right = ids.len() / 2;
+    if carousel {
+        // After rotation the tail holds the previous collections, the nearest one last.
+        ids[last_right + 1..].reverse();
+    }
+    let gap = if ids.len() > 1 { COLUMN_GAP } else { 0. };
     let mut right_x = active_left + active_width + gap;
     let mut left_x = active_left - gap;
     let mut result = Vec::with_capacity(ids.len());
     for (idx, (id, width)) in ids.into_iter().enumerate() {
         let x = if idx == 0 {
             active_left
-        } else if idx % 2 == 1 {
+        } else if (carousel && idx <= last_right) || (!carousel && idx % 2 == 1) {
             let x = right_x;
             right_x += width + gap;
             x
@@ -1473,7 +1847,7 @@ mod tests {
                     .to_physical_precise_ceil(scale)
                     .to_logical(scale)
                     .w;
-                let alone = columns([(7, native_width)], 7, size, scale);
+                let alone = columns([(7, native_width)], 7, size, scale, false);
                 assert_eq!(alone.len(), 1);
                 assert_eq!(alone[0].bounds.size.w, native_width);
                 assert_eq!(
@@ -1484,8 +1858,13 @@ mod tests {
                     continue;
                 }
 
-                let side_by_side =
-                    columns([7, 8, 9, 10].map(|id| (id, native_width)), 7, size, scale);
+                let side_by_side = columns(
+                    [7, 8, 9, 10].map(|id| (id, native_width)),
+                    7,
+                    size,
+                    scale,
+                    false,
+                );
                 assert_eq!(side_by_side[0].id, 7);
                 for column in &side_by_side {
                     assert_eq!(column.bounds.size.w, native_width);

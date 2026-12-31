@@ -1115,6 +1115,14 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         session_id: u64,
     },
+    /// Toggle (open/close) the Overview zoomed out to all collections.
+    ToggleCollectionsView {},
+    /// Delete a collection, moving its windows to a neighbouring one.
+    RemoveCollection {
+        /// Index, name, or stable ID of the collection to delete; the focused one by default.
+        #[cfg_attr(feature = "clap", arg())]
+        reference: Option<WorkspaceReferenceArg>,
+    },
     /// Toggle (open/close) the Overview.
     ToggleOverview {},
     /// Open the Overview.

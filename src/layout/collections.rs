@@ -370,6 +370,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub(super) fn transition_collections(&mut self, enabled: bool) {
+        let stacks_zoom = self.stacks_zoom();
         if enabled == self.options.layout.collections.enabled {
             return;
         }
@@ -448,7 +449,7 @@ impl<W: LayoutElement> Layout<W> {
                                 layout,
                             );
                             mon.overview_open = self.overview_open;
-                            mon.set_overview_progress(self.overview_progress.as_ref());
+                            mon.set_overview_progress(self.overview_progress.as_ref(), stacks_zoom);
                             mon
                         })
                         .collect();
@@ -490,6 +491,7 @@ impl<W: LayoutElement> Layout<W> {
         output: Output,
         layout: Option<LayoutPart>,
     ) -> Monitor<W> {
+        let stacks_zoom = self.stacks_zoom();
         let c = self.collections.iter_mut().find(|c| c.id == id).unwrap();
         let stack = std::mem::take(&mut c.workspaces);
         let active = c.active_workspace;
@@ -530,7 +532,7 @@ impl<W: LayoutElement> Layout<W> {
         }
         mon.collection_id = Some(id);
         mon.overview_open = self.overview_open;
-        mon.set_overview_progress(self.overview_progress.as_ref());
+        mon.set_overview_progress(self.overview_progress.as_ref(), stacks_zoom);
         mon
     }
 
@@ -1338,10 +1340,13 @@ impl<W: LayoutElement> Layout<W> {
         if finished {
             self.collection_switch = None;
         }
-        let transition = self
-            .collection_switch
-            .as_ref()
-            .map(|transition| (transition.output.clone(), transition.offset()));
+        let transition = self.collection_switch.as_ref().map(|transition| {
+            let offset = transition.offset() * self.stacks_switch_scale(&transition.output);
+            (transition.output.clone(), offset)
+        });
+        if let Some((_, offset)) = &transition {
+            self.note_stacks_rotation(*offset);
+        }
         if let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set {
             for monitor in monitors {
                 if let Some((output, offset)) = &transition {
@@ -1377,6 +1382,87 @@ impl<W: LayoutElement> Layout<W> {
             self.focus_collection_animated(&WorkspaceReference::Id(id), Some(false));
         }
     }
+    /// Delete a stack; its workspaces with windows move to a neighbouring hidden stack, which is
+    /// then shown in its place. The last stack stays, and so does one with no hidden stack to take
+    /// its windows.
+    pub fn remove_collection(&mut self, reference: Option<&WorkspaceReference>) -> bool {
+        if !self.options.layout.collections.enabled || self.interactive_move.is_some() {
+            return false;
+        }
+        let index = match reference {
+            Some(reference) => self
+                .collections
+                .iter()
+                .enumerate()
+                .position(|(i, c)| c.matches_reference(reference, i)),
+            None => {
+                let active = self.active_monitor_ref().and_then(|m| m.collection_id);
+                self.collections.iter().position(|c| Some(c.id) == active)
+            }
+        };
+        let Some(index) = index else {
+            return false;
+        };
+        let id = self.collections[index].id;
+        let len = self.collections.len();
+        // The previous stack first, so that deleting a new stack returns to where it was made.
+        let Some(target) = (1..len)
+            .map(|step| self.collections[(index + len - step) % len].id)
+            .find(|id| !self.monitors().any(|m| m.collection_id == Some(*id)))
+        else {
+            return false;
+        };
+        self.collection_switch_pending = None;
+        if let Some(transition) = self.collection_switch.take() {
+            if let Some(monitor) = self.monitor_for_output_mut(&transition.output) {
+                monitor.collection_switch_active = false;
+                monitor.collection_switch_offset_x = 0.;
+            }
+        }
+        let shown_on = self
+            .monitors()
+            .find(|m| m.collection_id == Some(id))
+            .map(|m| m.output_name().clone());
+        if let Some(output) = &shown_on {
+            // Both stacks are stored while their workspaces are joined.
+            let placeholder = self.new_collection(None, None, false);
+            self.show_collection_on_output(output, placeholder);
+        }
+        let index = self.collections.iter().position(|c| c.id == id).unwrap();
+        let removed = self.collections.remove(index);
+        let into = self
+            .collections
+            .iter_mut()
+            .find(|c| c.id == target)
+            .unwrap();
+        let at = into
+            .workspaces
+            .iter()
+            .rposition(|ws| ws.has_workspace_contents())
+            .map_or(0, |last| last + 1);
+        let moved: Vec<_> = removed
+            .workspaces
+            .into_iter()
+            .filter(|ws| ws.has_workspace_contents())
+            .collect();
+        into.workspaces.splice(at..at, moved);
+        if into.home_output.is_none() {
+            into.home_output = removed.home_output;
+            into.original_output = into.original_output.take().or(removed.original_output);
+        }
+        for back in self.collection_returns.values_mut() {
+            if *back == id {
+                *back = target;
+            }
+        }
+        self.collection_recent_use.retain(|recent| *recent != id);
+        if let Some(output) = &shown_on {
+            self.show_collection_on_output(output, target);
+        }
+        self.clean_up_collections();
+        true
+    }
+
     pub fn move_window_to_collection_next(&mut self) {
         if let Some(id) = self.adjacent_collection(true) {
             self.move_window_to_collection(&WorkspaceReference::Id(id));

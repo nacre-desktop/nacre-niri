@@ -858,6 +858,9 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
         ("ClearDynamicCastTarget", |_| Action::ClearDynamicCastTarget),
         ("StopCast", |_| Action::StopCast(0)),
         ("ToggleOverview", |_| Action::ToggleOverview),
+        ("ToggleCollectionsView", |_| Action::ToggleCollectionsView),
+        ("CancelCollectionsView", |_| Action::CancelCollectionsView),
+        ("RemoveCollection", |_| Action::RemoveCollection(None)),
         ("ShowHotkeyOverlay", |_| Action::ShowHotkeyOverlay),
         ("ToggleWindowUrgent", |c| {
             Action::ToggleWindowUrgent(c.hidden_window)
@@ -907,7 +910,7 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
         ("MruCycleScope", |_| Action::MruCycleScope),
     ];
 
-    const EXPECTED_CASES: usize = 188;
+    const EXPECTED_CASES: usize = 191;
     assert_eq!(
         cases.len(),
         EXPECTED_CASES,
