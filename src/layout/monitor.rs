@@ -2107,9 +2107,17 @@ impl<W: LayoutElement> Monitor<W> {
         let scale = self.scale.fractional_scale();
         let output_bounds =
             Rectangle::from_size(output_size(&self.output)).to_physical_precise_round(scale);
+        // In the overview it slides at the size of the stack that replaces it.
+        let zoom = self.overview_zoom();
+        let full_size = output_size(&self.output);
+        let zoomed_size = full_size.upscale(zoom);
+        let zoomed_loc = Point::from((
+            x_offset + (full_size.w - zoomed_size.w) / 2.,
+            (full_size.h - zoomed_size.h) / 2.,
+        ));
         let workspace_bounds = Rectangle::new(
-            Point::from((x_offset, 0.)).to_physical_precise_round(scale),
-            output_size(&self.output).to_physical_precise_round(scale),
+            zoomed_loc.to_physical_precise_round(scale),
+            zoomed_size.to_physical_precise_round(scale),
         );
         let Some(viewport) = output_bounds.intersection(workspace_bounds) else {
             return;
@@ -2120,9 +2128,9 @@ impl<W: LayoutElement> Monitor<W> {
             Point::from((-i32::MAX / 2, 0)),
             Size::from((i32::MAX, source_height)),
         );
-        let destination_size = output_size(&self.output);
         let (fitted_scale, fitted_offset) =
-            super::collection_switch_fit(destination_size, source_size, x_offset);
+            super::collection_switch_fit(zoomed_size, source_size, 0.);
+        let fitted_offset = zoomed_loc + fitted_offset;
         let offset = fitted_offset.to_physical_precise_round(scale);
         let xray_pos = XrayPos::new(fitted_offset, fitted_scale);
 

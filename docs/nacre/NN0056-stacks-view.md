@@ -2,7 +2,9 @@
 
 `toggle-collections-view` opens the overview zoomed out until every hidden collection
 (a "stack" here, a "desk" in Nacre's menus) fits next to the shown one. `toggle-overview` keeps its own
-zoom. Used while the overview is open, the action zooms out from there without a jump.
+zoom and shows only the current stack: other stacks and the scratchpad are drawn in the stacks view
+alone. Used while the overview is open, the action zooms out from there without a jump, and
+the other stacks come in from the sides.
 
 The shown stack stays in the middle, the next ones are to its right and the previous ones
 to its left. A switch slides by one preview instead of a whole output. A stack that goes
@@ -21,7 +23,7 @@ Keys in this view, also shown at the bottom of it:
 | Delete | Remove the middle stack |
 | Escape | Back to the stack the view was opened from |
 
-Windows can be dragged between stacks as in the plain overview.
+Windows can be dragged between stacks here.
 
 `remove-collection [reference]` deletes a stack, by default the focused one. It never
 closes a window: workspaces with content move, in order, behind those of the nearest

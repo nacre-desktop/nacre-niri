@@ -370,7 +370,7 @@ fn egl_hidden_collection_preview_rebases_surface_positions_at_target_scale_and_z
             .focus_collection(&niri_config::WorkspaceReference::Id(source_home_id));
         fixture.niri_complete_animations();
 
-        fixture.niri().layout.open_overview();
+        fixture.niri().layout.toggle_stacks_view();
         fixture.niri_complete_animations();
         let (pixels, size, previews) = render_target_preview(&mut fixture, target_index);
         let preview = matching_preview(&pixels, size, &previews);
@@ -395,7 +395,7 @@ fn egl_hidden_collection_preview_rebases_surface_positions_at_target_scale_and_z
 
         fixture.niri().layout.close_overview();
         fixture.niri_complete_animations();
-        fixture.niri().layout.open_overview();
+        fixture.niri().layout.toggle_stacks_view();
         fixture.niri_complete_animations();
         let (reopened_pixels, reopened_size, reopened_previews) =
             render_target_preview(&mut fixture, target_index);
