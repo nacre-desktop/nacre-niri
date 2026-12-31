@@ -80,7 +80,7 @@ fn populated_fixture() -> (Fixture, ClientId) {
         .layout
         .focus_collection(&niri_config::WorkspaceReference::Id(output1_collection));
     fixture.niri().layout.focus_output(&output1);
-    fixture.niri().layout.open_overview();
+    fixture.niri().layout.toggle_stacks_view();
     fixture.niri_complete_animations();
 
     (fixture, client)

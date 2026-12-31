@@ -723,7 +723,7 @@ fn overview_hit_testing_selects_detached_column() {
     let other = shown(&layout, "output1");
     let target = layout.collection_active_workspace(other).unwrap();
     layout.focus_collection(&WorkspaceReference::Id(first));
-    layout.open_overview();
+    layout.toggle_stacks_view();
     layout.clock.set_complete_instantly(true);
     layout.advance_animations();
     layout.clock.set_complete_instantly(false);
@@ -904,7 +904,7 @@ fn overview_drag_moves_window_into_hidden_collection() {
     let other = shown(&layout, "output1");
     let target = layout.collection_active_workspace(other).unwrap();
     layout.focus_collection(&WorkspaceReference::Id(first));
-    layout.open_overview();
+    layout.toggle_stacks_view();
     layout.clock.set_complete_instantly(true);
     layout.advance_animations();
     layout.clock.set_complete_instantly(false);
@@ -964,7 +964,7 @@ fn overview_drop_hits_hidden_desk_column_with_two_outputs_at_both_scales() {
         add_window(&mut layout, 34);
         layout.focus_collection(&WorkspaceReference::Id(source));
         let target_workspace = layout.collection_active_workspace(target).unwrap();
-        layout.open_overview();
+        layout.toggle_stacks_view();
         layout.clock.set_complete_instantly(true);
         layout.advance_animations();
         layout.clock.set_complete_instantly(false);
@@ -1051,7 +1051,7 @@ fn empty_hidden_source_is_kept_until_overview_drop_finishes() {
     layout.focus_collection(&WorkspaceReference::Id(current));
     let source_workspace = layout.collection_active_workspace(source).unwrap();
     let target_workspace = layout.collection_active_workspace(target).unwrap();
-    layout.open_overview();
+    layout.toggle_stacks_view();
     layout.clock.set_complete_instantly(true);
     layout.advance_animations();
     layout.clock.set_complete_instantly(false);
@@ -1169,7 +1169,7 @@ proptest! {
             }
             endpoints.push((source, target, moved_window, [target_workspace, second_workspace_id]));
         }
-        layout.open_overview();
+        layout.toggle_stacks_view();
         layout.clock.set_complete_instantly(true);
         layout.advance_animations();
 
@@ -1590,6 +1590,34 @@ fn stacks_view_fits_every_stack_and_rotates_in_order() {
     settle(&mut layout, 20);
     assert_eq!(shown(&layout, "output1"), stacks[3]);
     assert_eq!(layout.overview_zoom(), 1.);
+}
+
+#[test]
+fn the_plain_overview_shows_one_stack_and_the_others_come_in_from_the_sides() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let output = layout.outputs().next().unwrap().clone();
+    let width = output_size(&output).w;
+    add_window(&mut layout, 1);
+    for (name, window) in [("b", 2), ("c", 3)] {
+        layout.create_collection(Some(name.into()));
+        add_window(&mut layout, window);
+    }
+    layout.toggle_overview();
+    settle(&mut layout, 5);
+    assert!(layout.collection_previews(&output).is_empty());
+    assert!(!layout.collection_overview_has_side_columns(&output));
+
+    // Nothing is on screen yet in the first frame of zooming out.
+    layout.toggle_stacks_view();
+    layout.advance_animations();
+    let columns = columns_on(&layout, &output);
+    assert_eq!(columns.len(), 3);
+    assert!(columns[0].1 + columns[0].2 <= 0., "{columns:?}");
+    assert!(columns[2].1 >= width, "{columns:?}");
+    settle(&mut layout, 10);
+    let columns = columns_on(&layout, &output);
+    assert!(columns[0].1 >= 0. && columns[2].1 + columns[2].2 <= width);
 }
 
 #[test]

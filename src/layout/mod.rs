@@ -3675,7 +3675,9 @@ impl<W: LayoutElement> Layout<W> {
                     .chain(std::iter::once(self.scratchpad.id())),
                 self.monitors().map(|monitor| monitor.output().clone()),
             );
-            for collection in &mut self.collections {
+            // Only the stacks view draws them.
+            let hidden = self.stacks_view.is_some().then_some(&mut self.collections);
+            for collection in hidden.into_iter().flatten() {
                 for ws in &mut collection.workspaces {
                     if overview.needs_prepare(ws.id(), ws.overview_revision()) {
                         ws.update_render_elements(false);

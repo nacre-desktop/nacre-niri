@@ -290,7 +290,11 @@ fn check_native_overview_raster(with_side_columns: bool) {
         RasterOutput::new(&mut fixture, 1),
         RasterOutput::new(&mut fixture, 2),
     ];
-    fixture.niri().layout.open_overview();
+    if with_side_columns {
+        fixture.niri().layout.toggle_stacks_view();
+    } else {
+        fixture.niri().layout.open_overview();
+    }
     for millis in [0, 137, 333, 587, 811, 1000] {
         set_time(fixture.niri(), millis);
         fixture.niri().advance_animations();
@@ -357,7 +361,11 @@ fn egl_scratchpad_overview_uses_cached_transformed_preview_with_and_without_coll
             // Opening must start at zero, rather than the fixture's completed-animation time.
             set_time(fixture.niri(), 0);
             let mut output = RasterOutput::new(&mut fixture, output_index);
-            fixture.niri().layout.open_overview();
+            if collections {
+                fixture.niri().layout.toggle_stacks_view();
+            } else {
+                fixture.niri().layout.open_overview();
+            }
 
             for millis in [0, 137, 500, 1000] {
                 set_time(fixture.niri(), millis);

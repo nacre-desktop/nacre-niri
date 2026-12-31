@@ -13,16 +13,15 @@ use super::Fixture;
 use crate::niri::{Niri, OutputRenderElements};
 use crate::render_helpers::{render_to_vec as render_pixels, RenderCtx, RenderTarget};
 
+/// The zoom at which three stacks fit side by side on the narrower test output, 1920 wide.
+const THREE_STACKS_ZOOM: f64 = (1920. - 2. * 32. - 2. * 24.) / (3. * 1920.);
+
 fn fixture() -> Fixture {
     fixture_with_workspace_shadow(true)
 }
 
 fn fixture_with_workspace_shadow(off: bool) -> Fixture {
     fixture_config(true, off, None)
-}
-
-fn stock_fixture() -> Fixture {
-    fixture_config(false, true, None)
 }
 
 fn fixture_with_zoom(zoom: f64) -> Fixture {
@@ -316,13 +315,13 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
             "output {output_idx} fixture has no native window elements"
         );
     }
-    fixture.niri().layout.open_overview();
+    fixture.niri().layout.toggle_stacks_view();
     let mut damage_trackers = [damage_tracker(&fixture, 1), damage_tracker(&fixture, 2)];
 
     for millis in [0, 250, 500, 750, 1000] {
         set_time(fixture.niri(), Duration::from_millis(millis));
         fixture.niri().advance_animations();
-        let expected_zoom = 1. - 0.5 * millis as f64 / 1000.;
+        let expected_zoom = 1. - (1. - THREE_STACKS_ZOOM) * millis as f64 / 1000.;
         assert!((fixture.niri().layout.overview_zoom() - expected_zoom).abs() < 1e-9);
         for output_idx in [1, 2] {
             let (elements, scale) = output_elements(&mut fixture, output_idx);
@@ -354,8 +353,8 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
                         )
                     ))
                     .count(),
-                if millis == 0 { 1 } else { 2 },
-                "each output has its own shown collection and one hidden side column"
+                if millis == 0 { 2 } else { 3 },
+                "each output has the key hint, its own shown collection and one hidden side column"
             );
             let signature = element_signature(&elements);
             let cached = fixture.niri().layout.collection_overview_cache_counts();
@@ -702,7 +701,7 @@ fn egl_overview_shadow_bounds_contain_hidden_workspace_preview_on_both_scales() 
         .focus_collection(&niri_config::WorkspaceReference::Id(shown));
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
-    fixture.niri().layout.open_overview();
+    fixture.niri().layout.toggle_stacks_view();
 
     for millis in [0, 250, 500, 750, 1000] {
         set_time(fixture.niri(), Duration::from_millis(millis));
@@ -788,7 +787,7 @@ fn egl_many_hidden_previews_remain_cached_across_outputs_and_capture_targets() {
             .focus_collection(&niri_config::WorkspaceReference::Id(shown));
     }
     fixture.niri_complete_animations();
-    fixture.niri().layout.open_overview();
+    fixture.niri().layout.toggle_stacks_view();
     fixture.niri_complete_animations();
     let targets = [
         RenderTarget::Output,
@@ -828,7 +827,7 @@ fn egl_collection_columns_preserve_stock_stack_geometry_at_both_output_scales() 
         for fixture in [&mut stock, &mut no_side, &mut with_side] {
             set_time(fixture.niri(), Duration::from_millis(millis));
             fixture.niri().advance_animations();
-            let expected_zoom = 1. - (millis as f64 / 1000.) * (1. - 0.5);
+            let expected_zoom = 1. - (millis as f64 / 1000.) * (1. - THREE_STACKS_ZOOM);
             assert!(
                 (fixture.niri().layout.overview_zoom() - expected_zoom).abs() < 1e-6,
                 "overview animation did not reach {millis} ms"
@@ -885,9 +884,13 @@ fn egl_collection_columns_preserve_stock_stack_geometry_at_both_output_scales() 
 
 fn geometry_fixture(collections: bool, with_side_columns: bool) -> Fixture {
     let mut fixture = if collections {
-        fixture()
+        fixture_config(
+            true,
+            true,
+            (!with_side_columns).then_some(THREE_STACKS_ZOOM),
+        )
     } else {
-        stock_fixture()
+        fixture_config(false, true, Some(THREE_STACKS_ZOOM))
     };
     let client = fixture.add_client();
     let output1 = fixture.niri_output(1);
@@ -912,12 +915,49 @@ fn geometry_fixture(collections: bool, with_side_columns: bool) -> Fixture {
     }
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
-    fixture.niri().layout.open_overview();
+    if with_side_columns {
+        fixture.niri().layout.toggle_stacks_view();
+    } else {
+        fixture.niri().layout.open_overview();
+    }
     fixture
 }
 
 /// All stacks at once: every stack is drawn on screen, at rest and while they rotate.
 /// `NACRE_STACKS_VIEW_DIR` saves the frames as pictures.
+#[test]
+fn egl_switching_stacks_in_the_overview_keeps_both_zoomed_out() {
+    let mut fixture = fixture();
+    let client = fixture.add_client();
+    let output1 = fixture.niri_output(1);
+    fixture.niri().layout.focus_output(&output1);
+    create_window(&mut fixture, client, 1200, 1100);
+    fixture.niri().layout.create_collection(None);
+    create_window(&mut fixture, client, 1200, 1100);
+    fixture.niri_complete_animations();
+    set_time(fixture.niri(), Duration::ZERO);
+    fixture.niri().layout.open_overview();
+    set_time(fixture.niri(), Duration::from_millis(2_000));
+    fixture.niri().advance_animations();
+    fixture.niri().layout.focus_collection_next();
+    set_time(fixture.niri(), Duration::from_millis(2_060));
+    fixture.niri().advance_animations();
+    assert!(fixture
+        .niri()
+        .layout
+        .collection_switch_render_workspace(&output1)
+        .is_some());
+
+    let (elements, scale) = output_elements(&mut fixture, 1);
+    let heights: Vec<_> = elements
+        .iter()
+        .filter(|element| matches!(element, OutputRenderElements::Monitor(_)))
+        .map(|element| element.geometry(Scale::from(scale)).size.h)
+        .collect();
+    assert!(!heights.is_empty());
+    assert!(heights.iter().all(|h| *h <= 1800 / 2 + 1), "{heights:?}");
+}
+
 #[test]
 fn egl_stacks_view_draws_every_stack() {
     let mut config = Config::parse_mem("output \"headless-1\" { scale 1.0; }").unwrap();

@@ -138,6 +138,9 @@ pub(super) struct StacksView {
     /// Overview zoom, moving to `zoom_to`.
     zoom: Animation,
     zoom_to: f64,
+    /// How far the other stacks still are outside their place, from 1 to 0. They come in from the
+    /// sides when the plain overview, which has only the shown stack, zooms out to this view.
+    arrival: Animation,
     /// The stack shown when the view opened; cancelling returns to it.
     origin: Option<u64>,
     /// Which side a stack exactly opposite the shown one is drawn on. It follows the last
@@ -147,7 +150,7 @@ pub(super) struct StacksView {
 
 impl StacksView {
     pub(super) fn is_animating(&self) -> bool {
-        !self.zoom.is_done()
+        !self.zoom.is_done() || !self.arrival.is_done()
     }
 }
 
@@ -223,9 +226,11 @@ impl<W: LayoutElement> Layout<W> {
             (None, Some(_)) => self.options.overview.zoom.clamp(0.0001, 0.75),
             (None, None) => to,
         };
+        let from_plain = self.stacks_view.is_none() && self.overview_progress.is_some();
         self.stacks_view = Some(StacksView {
             zoom: self.animate_stacks_zoom(from, to),
             zoom_to: to,
+            arrival: self.animate_stacks_zoom(if from_plain { 1. } else { 0. }, 0.),
             origin: self.active_monitor_ref().and_then(|m| m.collection_id),
             opposite_left: false,
         });
@@ -541,7 +546,9 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn collection_overview_has_side_columns(&self, output: &Output) -> bool {
-        self.collection_overview_is_open() && self.collection_columns(output).len() > 1
+        self.collection_overview_is_open()
+            && self.stacks_view.is_some()
+            && self.collection_columns(output).len() > 1
     }
 
     fn collection_columns(&self, output: &Output) -> Vec<ColumnGeometry> {
@@ -561,10 +568,12 @@ impl<W: LayoutElement> Layout<W> {
                     .then_some(SCRATCHPAD_COLUMN_ID),
             )
             .filter(|id| {
+                // The plain overview shows one stack; the others belong to the stacks view.
                 *id == active
-                    || !self
-                        .monitors()
-                        .any(|monitor| monitor.collection_id == Some(*id))
+                    || self.stacks_view.is_some()
+                        && !self
+                            .monitors()
+                            .any(|monitor| monitor.collection_id == Some(*id))
             })
             .map(|id| {
                 let source_width = if id == active {
@@ -589,6 +598,14 @@ impl<W: LayoutElement> Layout<W> {
                 .monitor_for_output(output)
                 .map_or(0., |monitor| monitor.collection_switch_offset_x);
             wrap_columns(&mut columns, active, offset, view.opposite_left, scale);
+            let away = size.w / 2. * view.arrival.value().max(0.);
+            if let Some(shown) = columns.iter().find(|c| c.id == active).map(|c| c.bounds) {
+                for column in columns.iter_mut().filter(|c| c.id != active) {
+                    let x = &mut column.bounds.loc.x;
+                    *x += away.copysign(*x - shown.loc.x);
+                    *x = round_logical_in_physical(scale, *x);
+                }
+            }
         }
         columns
     }

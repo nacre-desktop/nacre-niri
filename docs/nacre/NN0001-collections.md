@@ -46,6 +46,10 @@ workspace-to-output actions; collection restoration uses collection identity.
 
 ## Overview
 
+Since [NN0056](NN0056-stacks-view.md) hidden collections and the scratchpad are drawn only in the
+stacks view (`toggle-collections-view`); the plain overview shows the current collection alone. The
+rest of this section describes the drawing both share.
+
 Each output's overview contains its own shown collection and hidden collections,
 including detached and virtual collections. A collection currently shown on another
 connected output appears only on that output. The current collection stays centered
