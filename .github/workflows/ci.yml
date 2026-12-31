@@ -283,10 +283,11 @@ jobs:
             set -eu
             curl --fail --location -o patch-pipewire_init 'https://raw.githubusercontent.com/freebsd/freebsd-ports/cadf6784d264cf780b6e0ad59bd15b831d36cf80/x11-wm/niri/files/patch-pipewire_init'
 
-            # The locked Rust bindings require libdisplay-info < 0.4.
-            curl --fail --location -o libdisplay-info.tar.bz2 'https://gitlab.freedesktop.org/emersion/libdisplay-info/-/archive/0.3.0/libdisplay-info-0.3.0.tar.bz2'
-            test "$(sha256 -q libdisplay-info.tar.bz2)" = '915cc6713b7b2e173a90f9db248fb8994f9668171fecc1e9fded5e36bb34d890'
-            tar -xf libdisplay-info.tar.bz2
+            # The locked Rust bindings require libdisplay-info < 0.4. The release file, because GitLab
+            # repacks its generated archives and their checksum changes.
+            curl --fail --location -o libdisplay-info.tar.xz 'https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.3.0/downloads/libdisplay-info-0.3.0.tar.xz'
+            test "$(sha256 -q libdisplay-info.tar.xz)" = '6ae77cd937f9cf7d1321d35c116062c4911e8447010a6a713ac4286f7a9d5987'
+            tar -xf libdisplay-info.tar.xz
             libdisplay_info_prefix="$PWD/ci-libdisplay-info"
             meson setup ci-libdisplay-info-build libdisplay-info-0.3.0 --prefix="$libdisplay_info_prefix" --buildtype=release
             ninja -C ci-libdisplay-info-build -j2
