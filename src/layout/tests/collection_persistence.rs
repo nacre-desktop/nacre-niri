@@ -284,6 +284,44 @@ fn first_session_closed_window_route_keeps_its_unnamed_slot_for_restart() {
     restored.verify_invariants();
 }
 
+#[test]
+fn a_restored_side_stack_does_not_take_the_place_of_the_unnamed_main_stack() {
+    let saved = |name: &str, original_output: Option<&str>| PersistedCollection {
+        name: name.into(),
+        configured_origin: None,
+        original_output: original_output.map(Into::into),
+        workspaces: vec![PersistedWorkspace {
+            name: None,
+            retain_empty: true,
+        }],
+        active_workspace: 0,
+    };
+    let mut options = Options::default();
+    options.layout.collections.enabled = true;
+    let login = |stacks: Vec<PersistedCollection>| {
+        let mut state = PersistedCollections::empty();
+        state.collections = stacks;
+        let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options.clone());
+        assert!(layout.restore_persisted_collections(&mut state));
+        add_output(&mut layout);
+        layout.verify_invariants();
+        layout
+    };
+
+    // Only the named stacks were saved: the main one is new, and first.
+    let layout = login(vec![saved("a", None), saved("b", None)]);
+    let stacks = layout.collections();
+    let names: Vec<_> = stacks.iter().map(|c| c.name.as_deref()).collect();
+    assert_eq!(names, [None, Some("a"), Some("b")]);
+    assert_eq!(stacks[0].output.as_deref(), Some("output1"));
+
+    // A named main stack is saved with its output and comes back there.
+    let layout = login(vec![saved("a", None), saved("main", Some("output1"))]);
+    let stacks = layout.collections();
+    assert_eq!(stacks.len(), 2);
+    assert_eq!(stacks[1].output.as_deref(), Some("output1"));
+}
+
 fn add_output(layout: &mut Layout<TestWindow>) {
     let output = Output::new(
         "output1".into(),

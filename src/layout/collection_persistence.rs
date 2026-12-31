@@ -778,6 +778,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
             }
             if let Some(collection) = self.collections.iter_mut().find(|c| c.id == collection_id) {
                 collection.name = Some(saved.name.clone());
+                collection.restored = true;
                 collection.configured_name = saved.configured_origin.clone();
                 collection.user_named = saved
                     .configured_origin
