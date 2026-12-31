@@ -901,6 +901,9 @@ enum Op {
         window: usize,
     },
     ToggleOverview,
+    ToggleStacksView,
+    CancelStacksView,
+    RemoveCollection(#[proptest(strategy = "prop::option::of(1..=5u8)")] Option<u8>),
     UpdateConfig {
         #[proptest(strategy = "arbitrary_layout_part().prop_map(Box::new)")]
         layout_config: Box<niri_config::LayoutPart>,
@@ -1865,6 +1868,11 @@ impl Op {
             }
             Op::InteractiveResizeEnd { window } => {
                 layout.interactive_resize_end(&window);
+            }
+            Op::ToggleStacksView => layout.toggle_stacks_view(),
+            Op::CancelStacksView => layout.cancel_stacks_view(),
+            Op::RemoveCollection(index) => {
+                layout.remove_collection(index.map(WorkspaceReference::Index).as_ref());
             }
             Op::ToggleOverview => {
                 layout.toggle_overview();

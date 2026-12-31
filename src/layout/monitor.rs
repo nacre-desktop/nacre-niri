@@ -89,6 +89,8 @@ pub struct Monitor<W: LayoutElement> {
     pub(super) overview_open: bool,
     /// Progress of the overview zoom animation, 1 is fully in overview.
     overview_progress: Option<OverviewProgress>,
+    /// The overview zoom while it shows all stacks.
+    stacks_zoom: Option<f64>,
     /// Horizontal translation for an in-progress full-desk collection switch.
     pub(super) collection_switch_offset_x: f64,
     pub(super) collection_switch_active: bool,
@@ -371,6 +373,7 @@ impl<W: LayoutElement> Monitor<W> {
             peek_holds: Vec::new(),
             overview_open: false,
             overview_progress: None,
+            stacks_zoom: None,
             collection_switch_offset_x: 0.,
             collection_switch_active: false,
             workspace_switch: None,
@@ -1585,11 +1588,16 @@ impl<W: LayoutElement> Monitor<W> {
 
     pub fn overview_zoom(&self) -> f64 {
         let progress = self.overview_progress.as_ref().map(|p| p.value());
-        compute_overview_zoom(&self.options, progress)
+        compute_overview_zoom(&self.options, self.stacks_zoom, progress)
     }
 
-    pub(super) fn set_overview_progress(&mut self, progress: Option<&super::OverviewProgress>) {
+    pub(super) fn set_overview_progress(
+        &mut self,
+        progress: Option<&super::OverviewProgress>,
+        stacks_zoom: Option<f64>,
+    ) {
         let prev_render_idx = self.workspace_render_idx();
+        self.stacks_zoom = stacks_zoom;
         self.overview_progress = progress.map(OverviewProgress::from);
         let new_render_idx = self.workspace_render_idx();
 
@@ -1664,7 +1672,7 @@ impl<W: LayoutElement> Monitor<W> {
                 // - first_y = to * from_height - switch_anim.value() * from_height - to * current_height
                 // - first_y = -switch_anim.value() * from_height + to * (from_height - current_height)
                 let from = progress_anim.from();
-                let from_zoom = compute_overview_zoom(&self.options, Some(from));
+                let from_zoom = compute_overview_zoom(&self.options, self.stacks_zoom, Some(from));
                 let from_ws_height_with_gap = self.workspace_size_with_gap(from_zoom).h;
 
                 let zoom = self.overview_zoom();
@@ -1759,7 +1767,7 @@ impl<W: LayoutElement> Monitor<W> {
     /// so their render elements and imports can be prepared ahead of that first reveal.
     pub(super) fn overview_prewarm_candidates(&self) -> Vec<(WorkspaceId, u64)> {
         let current = self.overview_prewarm_pair(self.overview_zoom());
-        let settled_zoom = compute_overview_zoom(&self.options, Some(1.));
+        let settled_zoom = compute_overview_zoom(&self.options, self.stacks_zoom, Some(1.));
         let settled = self.overview_prewarm_pair(settled_zoom);
         current
             .into_iter()

@@ -410,6 +410,8 @@ pub struct Layout<W: LayoutElement> {
     overview_open: bool,
     /// The overview zoom progress.
     overview_progress: Option<OverviewProgress>,
+    /// The overview is zoomed out to all stacks (NN0056).
+    stacks_view: Option<collection_overview::StacksView>,
     /// Configurable properties of the layout.
     options: Rc<Options>,
 }
@@ -793,6 +795,7 @@ impl<W: LayoutElement> Layout<W> {
             update_render_elements_time: Duration::ZERO,
             overview_open: false,
             overview_progress: None,
+            stacks_view: None,
             options: Rc::new(options),
         };
         layout.configure_collections();
@@ -841,6 +844,7 @@ impl<W: LayoutElement> Layout<W> {
             update_render_elements_time: Duration::ZERO,
             overview_open: false,
             overview_progress: None,
+            stacks_view: None,
             options: opts,
         };
         layout.configure_collections();
@@ -848,6 +852,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn add_output(&mut self, output: Output, layout_config: Option<LayoutPart>) {
+        let stacks_zoom = self.stacks_zoom();
         if self.options.layout.collections.enabled {
             self.add_collection_output(output, layout_config);
             return;
@@ -927,7 +932,7 @@ impl<W: LayoutElement> Layout<W> {
                     layout_config,
                 );
                 monitor.overview_open = self.overview_open;
-                monitor.set_overview_progress(self.overview_progress.as_ref());
+                monitor.set_overview_progress(self.overview_progress.as_ref(), stacks_zoom);
                 monitors.push(monitor);
 
                 MonitorSet::Normal {
@@ -948,7 +953,7 @@ impl<W: LayoutElement> Layout<W> {
                     layout_config,
                 );
                 monitor.overview_open = self.overview_open;
-                monitor.set_overview_progress(self.overview_progress.as_ref());
+                monitor.set_overview_progress(self.overview_progress.as_ref(), stacks_zoom);
 
                 MonitorSet::Normal {
                     monitors: vec![monitor],
@@ -3082,7 +3087,7 @@ impl<W: LayoutElement> Layout<W> {
 
     pub fn overview_zoom(&self) -> f64 {
         let progress = self.overview_progress.as_ref().map(|p| p.value());
-        compute_overview_zoom(&self.options, progress)
+        compute_overview_zoom(&self.options, self.stacks_zoom(), progress)
     }
 
     #[cfg(test)]
@@ -3538,11 +3543,13 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
         }
+        self.advance_stacks_view();
+        let stacks_zoom = self.stacks_zoom();
 
         match &mut self.monitor_set {
             MonitorSet::Normal { monitors, .. } => {
                 for mon in monitors {
-                    mon.set_overview_progress(self.overview_progress.as_ref());
+                    mon.set_overview_progress(self.overview_progress.as_ref(), stacks_zoom);
                     mon.advance_animations();
                 }
             }
@@ -3595,6 +3602,14 @@ impl<W: LayoutElement> Layout<W> {
             .overview_progress
             .as_ref()
             .is_some_and(|p| p.is_animation())
+        {
+            return true;
+        }
+
+        if self
+            .stacks_view
+            .as_ref()
+            .is_some_and(|view| view.is_animating())
         {
             return true;
         }
@@ -3706,6 +3721,7 @@ impl<W: LayoutElement> Layout<W> {
 
         self.update_insert_hint(output);
 
+        let stacks_zoom = self.stacks_zoom();
         let MonitorSet::Normal {
             monitors,
             active_monitor_idx,
@@ -3723,7 +3739,7 @@ impl<W: LayoutElement> Layout<W> {
                 let is_active = self.draws_active
                     && idx == *active_monitor_idx
                     && !matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_)));
-                mon.set_overview_progress(self.overview_progress.as_ref());
+                mon.set_overview_progress(self.overview_progress.as_ref(), stacks_zoom);
                 mon.update_render_elements(is_active);
                 if overview_open && output.is_some_and(|output| mon.output == *output) {
                     let candidates = self
@@ -5722,6 +5738,7 @@ impl<W: LayoutElement> Layout<W> {
     pub fn set_monitors_overview_state(&mut self) {
         self.collection_overview
             .observe_active_prewarm_open(self.overview_open);
+        let stacks_zoom = self.stacks_zoom();
         let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set else {
             return;
         };
@@ -5736,7 +5753,7 @@ impl<W: LayoutElement> Layout<W> {
             {
                 mon.activate_workspace(mon.active_workspace_idx());
             }
-            mon.set_overview_progress(self.overview_progress.as_ref());
+            mon.set_overview_progress(self.overview_progress.as_ref(), stacks_zoom);
         }
     }
 
@@ -6213,9 +6230,15 @@ impl<W: LayoutElement> Default for MonitorSet<W> {
     }
 }
 
-fn compute_overview_zoom(options: &Options, overview_progress: Option<f64>) -> f64 {
+fn compute_overview_zoom(
+    options: &Options,
+    stacks_zoom: Option<f64>,
+    overview_progress: Option<f64>,
+) -> f64 {
     // Clamp to some sane values.
-    let zoom = options.overview.zoom.clamp(0.0001, 0.75);
+    let zoom = stacks_zoom
+        .unwrap_or(options.overview.zoom)
+        .clamp(0.0001, 0.75);
 
     if let Some(p) = overview_progress {
         (1. - p * (1. - zoom)).max(0.0001)

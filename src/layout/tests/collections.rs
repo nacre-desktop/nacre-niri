@@ -746,6 +746,7 @@ fn overview_hit_testing_selects_detached_column() {
         first,
         (1280., 720.).into(),
         1.,
+        false,
     );
     let column = columns.iter().find(|c| c.id == other).unwrap();
     let point = (column.bounds.loc.x + column.bounds.size.w / 2., 360.).into();
@@ -916,6 +917,7 @@ fn overview_drag_moves_window_into_hidden_collection() {
         first,
         (1280., 720.).into(),
         1.,
+        false,
     );
     let source = columns.iter().find(|c| c.id == first).unwrap();
     let destination = columns.iter().find(|c| c.id == other).unwrap();
@@ -979,6 +981,7 @@ fn overview_drop_hits_hidden_desk_column_with_two_outputs_at_both_scales() {
             source,
             (1280., 720.).into(),
             1.,
+            false,
         );
         let source_column = columns.iter().find(|column| column.id == source).unwrap();
         let from = (source_column.bounds.loc.x + 40., 360.).into();
@@ -1515,4 +1518,173 @@ fn renamed_config_collection_keeps_origin_and_runtime_name_without_duplicates() 
     assert!(renamed.persistent);
     assert_eq!(renamed.configured_name, None);
     layout.verify_invariants();
+}
+
+fn settle(layout: &mut Layout<TestWindow>, seconds: u64) {
+    layout.clock.set_unadjusted(Duration::from_secs(seconds));
+    layout.advance_animations();
+    layout.update_collection_switch_render_state();
+    layout.verify_invariants();
+}
+
+/// The previews on `output`, the shown stack included, left to right by stack.
+fn columns_on(layout: &Layout<TestWindow>, output: &Output) -> Vec<(u64, f64, f64)> {
+    let shown = layout.collection_for_output(output).unwrap();
+    let native = layout.monitor_for_output(output).unwrap();
+    let geo = native.workspaces_render_geo().next().unwrap();
+    let mut columns = vec![(shown, geo.loc.x, geo.size.w)];
+    for preview in layout.collection_previews(output) {
+        if !columns.iter().any(|(id, ..)| *id == preview.id) {
+            columns.push((preview.id, preview.geometry.loc.x, preview.geometry.size.w));
+        }
+    }
+    columns.sort_by(|a, b| a.1.total_cmp(&b.1));
+    columns
+}
+
+#[test]
+fn stacks_view_fits_every_stack_and_rotates_in_order() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let output = layout.outputs().next().unwrap().clone();
+    let width = output_size(&output).w;
+    let mut stacks = vec![shown(&layout, "output1")];
+    for name in ["b", "c", "d", "e"] {
+        stacks.push(layout.create_collection(Some(name.into())));
+    }
+    layout.focus_collection(&WorkspaceReference::Id(stacks[2]));
+
+    layout.toggle_stacks_view();
+    settle(&mut layout, 5);
+    assert!(layout.stacks_view_is_open());
+    let columns = columns_on(&layout, &output);
+    assert_eq!(columns.iter().map(|c| c.0).collect::<Vec<_>>(), stacks);
+    for pair in columns.windows(2) {
+        assert!(pair[0].1 + pair[0].2 < pair[1].1, "previews must not touch");
+    }
+    assert!(columns[0].1 >= 0., "{columns:?}");
+    assert!(columns[4].1 + columns[4].2 <= width, "{columns:?}");
+
+    // One step to the right: everything slides one preview left, starting from where it was.
+    layout.focus_collection_next();
+    layout.advance_animations();
+    layout.update_collection_switch_render_state();
+    let start = columns_on(&layout, &output);
+    let x = |columns: &[(u64, f64, f64)], id| columns.iter().find(|c| c.0 == id).unwrap().1;
+    for id in &stacks[1..] {
+        assert!((x(&start, *id) - x(&columns, *id)).abs() <= 2., "{start:?}");
+    }
+    settle(&mut layout, 10);
+    let end = columns_on(&layout, &output);
+    assert!((x(&end, stacks[3]) - x(&columns, stacks[2])).abs() <= 2.);
+    assert_eq!(end[4].0, stacks[0], "the first stack follows the last");
+
+    // Cancelling returns to the stack the view was opened from, choosing keeps the new one.
+    layout.cancel_stacks_view();
+    settle(&mut layout, 15);
+    assert_eq!(shown(&layout, "output1"), stacks[2]);
+    assert!(!layout.is_overview_open() && !layout.stacks_view_is_shown());
+    layout.toggle_stacks_view();
+    layout.focus_collection_next();
+    layout.toggle_stacks_view();
+    settle(&mut layout, 20);
+    assert_eq!(shown(&layout, "output1"), stacks[3]);
+    assert_eq!(layout.overview_zoom(), 1.);
+}
+
+#[test]
+fn the_plain_overview_keeps_its_zoom_and_can_zoom_out_to_the_stacks() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    layout.create_collection(Some("b".into()));
+    layout.create_collection(Some("c".into()));
+    layout.toggle_overview();
+    settle(&mut layout, 5);
+    let normal = layout.options.overview.zoom;
+    assert!((layout.overview_zoom() - normal).abs() < 0.001);
+
+    layout.toggle_stacks_view();
+    layout.advance_animations();
+    assert!((layout.overview_zoom() - normal).abs() < 0.001, "no jump");
+    assert!(layout.are_animations_ongoing(None));
+    settle(&mut layout, 10);
+    let three = layout.overview_zoom();
+    assert!(three < normal);
+    // A new stack makes room for itself.
+    layout.create_collection(Some("d".into()));
+    settle(&mut layout, 11);
+    settle(&mut layout, 15);
+    assert!(layout.overview_zoom() < three);
+
+    layout.toggle_overview();
+    settle(&mut layout, 20);
+    layout.toggle_overview();
+    settle(&mut layout, 25);
+    assert!((layout.overview_zoom() - normal).abs() < 0.001);
+}
+
+#[test]
+fn removing_a_stack_moves_its_windows_to_the_previous_one() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let first = shown(&layout, "output1");
+    add_window(&mut layout, 1);
+    let second = layout.create_collection(Some("second".into()));
+    add_window(&mut layout, 2);
+    add_window(&mut layout, 3);
+
+    assert!(layout.remove_collection(None));
+    layout.verify_invariants();
+    assert_eq!(shown(&layout, "output1"), first);
+    assert!(!layout.collections().iter().any(|c| c.id == second));
+    let mut windows: Vec<_> = layout.windows().map(|(_, w)| *w.id()).collect();
+    windows.sort_unstable();
+    assert_eq!(windows, [1, 2, 3], "no window is lost");
+    let holding = layout
+        .collection_workspaces(first)
+        .filter(|ws| ws.has_windows())
+        .count();
+    assert_eq!(holding, 2, "workspaces are kept apart");
+    assert!(!layout.remove_collection(None), "the last stack stays");
+
+    // A hidden one is deleted without changing what is shown.
+    let third = layout.create_collection(Some("third".into()));
+    add_window(&mut layout, 4);
+    layout.focus_collection(&WorkspaceReference::Id(first));
+    layout.create_collection(Some("fourth".into()));
+    let current = shown(&layout, "output1");
+    assert!(layout.remove_collection(Some(&WorkspaceReference::Id(third))));
+    layout.verify_invariants();
+    assert_eq!(shown(&layout, "output1"), current);
+    assert_eq!(layout.windows().count(), 4);
+}
+
+#[test]
+fn rotating_two_stacks_never_makes_the_one_left_jump() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let output = layout.outputs().next().unwrap().clone();
+    let first = shown(&layout, "output1");
+    layout.create_collection(Some("b".into()));
+    layout.focus_collection(&WorkspaceReference::Id(first));
+    layout.toggle_stacks_view();
+    settle(&mut layout, 5);
+    let x = |layout: &Layout<TestWindow>| {
+        columns_on(layout, &output)
+            .iter()
+            .find(|column| column.0 == first)
+            .unwrap()
+            .1
+    };
+    let mut last = x(&layout);
+    layout.focus_collection_next();
+    for millis in (5_000..7_000).step_by(16) {
+        layout.clock.set_unadjusted(Duration::from_millis(millis));
+        layout.advance_animations();
+        layout.update_collection_switch_render_state();
+        let now = x(&layout);
+        assert!(now <= last + 1. && last - now < 200., "{last} to {now}");
+        last = now;
+    }
+    assert!(last < 200., "it rests on the left, at {last}");
 }
