@@ -615,6 +615,10 @@ struct CollectionSwitchTransition {
     other_offset_delta: f64,
     side: f64,
     offset: CollectionSwitchOffset,
+    /// A turn of the stacks view: it may be several stacks long and is drawn modulo a full turn.
+    turn: bool,
+    /// The turn comes from a held key.
+    held: bool,
 }
 
 #[derive(Debug)]
@@ -631,6 +635,9 @@ impl CollectionSwitchTransition {
             }
             CollectionSwitchOffset::Animation(animation) => animation.value(),
         };
+        if self.turn {
+            return offset;
+        }
         offset.clamp(-output_size(&self.output).w, output_size(&self.output).w)
     }
 }

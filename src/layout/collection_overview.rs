@@ -146,6 +146,8 @@ pub(super) struct StacksView {
     /// Which side a stack exactly opposite the shown one is drawn on. It follows the last
     /// rotation, so that the stack just left stays where it went.
     opposite_left: bool,
+    /// Whether the switch being handled comes from a key that is held down.
+    held: bool,
 }
 
 impl StacksView {
@@ -165,7 +167,8 @@ const COLUMN_GAP: f64 = 24.;
 /// the outer ones stay off-screen until rotated to, so that a preview never gets too small to
 /// recognise.
 fn stacks_fit_zoom(count: usize, width: f64, normal: f64) -> f64 {
-    const MARGIN: f64 = 32.;
+    // At most `COLUMN_GAP`: then a stack coming round the back starts right outside the view.
+    const MARGIN: f64 = 24.;
     const SMALLEST: f64 = 0.18;
     let columns = (count / 2 * 2 + 1) as f64;
     let fit = (width - 2. * MARGIN - (columns - 1.) * COLUMN_GAP) / (columns * width.max(1.));
@@ -233,6 +236,7 @@ impl<W: LayoutElement> Layout<W> {
             arrival: self.animate_stacks_zoom(if from_plain { 1. } else { 0. }, 0.),
             origin: self.active_monitor_ref().and_then(|m| m.collection_id),
             opposite_left: false,
+            held: false,
         });
         if self.overview_open {
             self.collection_overview.clear();
@@ -272,6 +276,51 @@ impl<W: LayoutElement> Layout<W> {
             view.zoom = zoom;
             view.zoom_to = to;
         }
+    }
+
+    /// Mark the next switches as coming from a held key, which turns the carousel evenly.
+    pub fn set_stacks_rotation_held(&mut self, held: bool) {
+        if let Some(view) = &mut self.stacks_view {
+            view.held = held;
+        }
+    }
+
+    pub(super) fn stacks_rotation_held(&self) -> bool {
+        self.stacks_view.as_ref().is_some_and(|view| view.held)
+    }
+
+    /// How far the carousel turns to bring `target` to the middle, in the units of a switch offset.
+    /// Without a direction it takes the shorter way.
+    pub(super) fn stacks_turn_to(
+        &self,
+        output: &Output,
+        target: u64,
+        next: Option<bool>,
+    ) -> Option<f64> {
+        let columns = self.resting_columns(output);
+        let active = self.collection_for_output(output)?;
+        let center = |id| {
+            columns
+                .iter()
+                .find(|c| c.id == id)
+                .map(ColumnGeometry::center)
+        };
+        let distance = center(target)? - center(active)?;
+        let turn = full_turn(&columns);
+        let distance = match next {
+            Some(true) => distance.rem_euclid(turn),
+            Some(false) => distance.rem_euclid(turn) - turn,
+            None => nearest_way(distance, turn),
+        };
+        Some(distance / self.stacks_switch_scale(output))
+    }
+
+    /// The same place of the carousel within half a turn of the middle.
+    pub(super) fn wrap_stacks_offset(&self, output: &Output, offset: f64) -> f64 {
+        if self.stacks_view.is_none() {
+            return offset;
+        }
+        nearest_way(offset, full_turn(&self.resting_columns(output)))
     }
 
     pub(super) fn note_stacks_rotation(&mut self, offset: f64) {
@@ -551,7 +600,8 @@ impl<W: LayoutElement> Layout<W> {
             && self.collection_columns(output).len() > 1
     }
 
-    fn collection_columns(&self, output: &Output) -> Vec<ColumnGeometry> {
+    /// The columns without the movement of a switch or of the opening view.
+    fn resting_columns(&self, output: &Output) -> Vec<ColumnGeometry> {
         let Some(active) = self.collection_for_output(output) else {
             return Vec::new();
         };
@@ -592,15 +642,41 @@ impl<W: LayoutElement> Layout<W> {
                     .w;
                 (id, width)
             });
-        let mut columns = columns(ids, active, size, scale, self.stacks_view.is_some());
+        columns(ids, active, size, scale, self.stacks_view.is_some())
+    }
+
+    fn collection_columns(&self, output: &Output) -> Vec<ColumnGeometry> {
+        let mut columns = self.resting_columns(output);
+        let Some(active) = self.collection_for_output(output) else {
+            return columns;
+        };
+        let size = output_size(output);
+        let scale = output.current_scale().fractional_scale();
         if let Some(view) = &self.stacks_view {
-            let offset = self
-                .monitor_for_output(output)
-                .map_or(0., |monitor| monitor.collection_switch_offset_x);
-            wrap_columns(&mut columns, active, offset, view.opposite_left, scale);
+            let (offset, turning) = self.monitor_for_output(output).map_or((0., false), |m| {
+                (m.collection_switch_offset_x, m.collection_switch_active)
+            });
+            // An even number has one stack opposite the shown one, at rest drawn on one side only.
+            // Drawing it on both is worth it only for a turn that keeps going.
+            let held = self.collection_switch.as_ref().is_some_and(|t| t.held);
+            let copies = if !turning {
+                None
+            } else if columns.len() % 2 == 1 {
+                Some((full_turn(&columns) + COLUMN_GAP) / 2. - 1.)
+            } else {
+                held.then_some(size.w / 2.)
+            };
+            wrap_columns(
+                &mut columns,
+                active,
+                offset,
+                view.opposite_left,
+                copies,
+                scale,
+            );
             let away = size.w / 2. * view.arrival.value().max(0.);
             if let Some(shown) = columns.iter().find(|c| c.id == active).map(|c| c.bounds) {
-                for column in columns.iter_mut().filter(|c| c.id != active) {
+                for column in columns.iter_mut().filter(|c| c.id != active || c.copy) {
                     let x = &mut column.bounds.loc.x;
                     *x += away.copysign(*x - shown.loc.x);
                     *x = round_logical_in_physical(scale, *x);
@@ -620,8 +696,12 @@ impl<W: LayoutElement> Layout<W> {
             self.overview_zoom().to_bits(),
             output.current_scale().fractional_scale().to_bits(),
         ];
+        // The monitor draws the shown stack itself, except for its copy on the other side.
+        let skip = |column: &ColumnGeometry| {
+            Some(column.id) == active && !column.copy || column.bounds.size.w <= 0.
+        };
         for column in &columns {
-            if Some(column.id) == active || column.bounds.size.w <= 0. {
+            if skip(column) {
                 continue;
             }
             key.extend([
@@ -660,7 +740,7 @@ impl<W: LayoutElement> Layout<W> {
         } else {
             let mut geometries = Vec::new();
             for column in &columns {
-                if Some(column.id) == active || column.bounds.size.w <= 0. {
+                if skip(column) {
                     continue;
                 }
                 let workspaces: Vec<_> = if column.id == SCRATCHPAD_COLUMN_ID {
@@ -1057,10 +1137,12 @@ impl<W: LayoutElement> Layout<W> {
                 push(hint.into());
             }
         }
-        for collection in &self.collections {
-            let Some(column) = columns.iter().find(|c| c.id == collection.id) else {
-                continue;
-            };
+        for (collection, column) in self.collections.iter().flat_map(|collection| {
+            columns
+                .iter()
+                .filter(|column| column.id == collection.id)
+                .map(move |column| (collection, column))
+        }) {
             let name = collection.name.clone().unwrap_or_else(|| {
                 collection.original_output.clone().unwrap_or_else(|| {
                     format!(
@@ -1110,9 +1192,9 @@ impl<W: LayoutElement> Layout<W> {
                 push(label.into());
             }
         }
-        if let Some(column) = columns
+        for column in columns
             .iter()
-            .find(|column| column.id == SCRATCHPAD_COLUMN_ID)
+            .filter(|column| column.id == SCRATCHPAD_COLUMN_ID)
         {
             let label = if stacks_view {
                 self.collection_overview.pill(
@@ -1139,13 +1221,10 @@ impl<W: LayoutElement> Layout<W> {
                 push(label.into());
             }
         }
+        // The collection currently shown on this output uses the monitor's normal render path so
+        // its windows, workspace layers, shadows, hover behavior, and animation share one
+        // transform. The previews are the side columns only.
         for preview in previews {
-            // The collection currently shown on this output uses the monitor's normal render path
-            // so its windows, workspace layers, shadows, hover behavior, and animation share one
-            // transform. This function only renders hidden/detached side columns.
-            if active == Some(preview.id) {
-                continue;
-            }
             // Invisible rows need neither render-element traversal nor GPU allocation.
             if preview
                 .geometry
@@ -1757,40 +1836,73 @@ impl Overview {
 pub(super) struct ColumnGeometry {
     pub id: u64,
     pub bounds: Rectangle<f64, Logical>,
+    /// A second drawing of a stack that is going round the back, on the other side of the view.
+    pub copy: bool,
 }
 
-/// Slide the carousel by `offset`. Each stack is drawn on whichever side is then nearer to the
-/// middle, so that one going round the back changes sides at the edge of the view.
+impl ColumnGeometry {
+    fn center(&self) -> f64 {
+        self.bounds.loc.x + self.bounds.size.w / 2.
+    }
+}
+
+/// The length of the carousel all the way round.
+fn full_turn(columns: &[ColumnGeometry]) -> f64 {
+    columns
+        .iter()
+        .map(|c| c.bounds.size.w + COLUMN_GAP)
+        .sum::<f64>()
+        .max(1.)
+}
+
+/// The shorter of the two ways round to the same place.
+fn nearest_way(distance: f64, turn: f64) -> f64 {
+    distance - turn * (distance / turn).round()
+}
+
+/// Slide the carousel by `offset`, at most half a turn. Each stack is drawn on whichever side is
+/// then nearer to the middle. With `copies`, one going round the back is drawn on both sides as far
+/// as that distance from the middle, so that it leaves at one edge of the view while it comes in at
+/// the other.
 fn wrap_columns(
-    columns: &mut [ColumnGeometry],
+    columns: &mut Vec<ColumnGeometry>,
     active: u64,
     offset: f64,
     opposite_left: bool,
+    copies: Option<f64>,
     scale: f64,
 ) {
-    let Some(shown) = columns.iter().find(|c| c.id == active).map(|c| c.bounds) else {
+    let Some(middle) = columns
+        .iter()
+        .find(|c| c.id == active)
+        .map(ColumnGeometry::center)
+    else {
         return;
     };
-    let turn = columns
-        .iter()
-        .map(|c| c.bounds.size.w + COLUMN_GAP)
-        .sum::<f64>();
-    let middle = shown.loc.x + shown.size.w / 2.;
-    for column in columns {
-        let mut x = column.bounds.loc.x + offset;
+    let turn = full_turn(columns);
+    let mut others = Vec::new();
+    for column in columns.iter_mut() {
+        let width = column.bounds.size.w;
+        let mut distance = offset;
         if column.id != active {
-            let from_middle = x + column.bounds.size.w / 2. - middle;
-            let other = from_middle - turn.copysign(from_middle);
+            distance = nearest_way(column.center() + offset - middle, turn);
             // Rounding to pixels must not decide between two equally near sides.
-            let tied = (from_middle.abs() - other.abs()).abs() < 4.;
-            if (tied && (from_middle < 0.) != opposite_left)
-                || (!tied && other.abs() < from_middle.abs())
-            {
-                x += other - from_middle;
+            let tied = turn / 2. - distance.abs() < 2.;
+            if tied && (distance < 0.) != opposite_left {
+                distance -= turn.copysign(distance);
             }
         }
-        column.bounds.loc.x = round_logical_in_physical(scale, x);
+        let x = |distance: f64| round_logical_in_physical(scale, middle + distance - width / 2.);
+        column.bounds.loc.x = x(distance);
+        let other = distance - turn.copysign(distance);
+        if copies.is_some_and(|reach| other.abs() < reach + width / 2.) {
+            let mut copy = *column;
+            copy.copy = true;
+            copy.bounds.loc.x = x(other);
+            others.push(copy);
+        }
     }
+    columns.extend(others);
 }
 
 /// Keep every collection at the native monitor workspace width, centered on the active
@@ -1815,6 +1927,7 @@ pub(super) fn columns(
         return vec![ColumnGeometry {
             id: ids[0].0,
             bounds: Rectangle::new(Point::from((0., 0.)), size),
+            copy: false,
         }];
     }
     let active_left = round_logical_in_physical(scale, (size.w - active_width) / 2.);
@@ -1843,6 +1956,7 @@ pub(super) fn columns(
         result.push(ColumnGeometry {
             id,
             bounds: Rectangle::new(Point::from((x, 0.)), Size::from((width, size.h))),
+            copy: false,
         });
     }
     result

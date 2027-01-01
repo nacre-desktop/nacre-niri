@@ -84,6 +84,20 @@ use crate::animation::Animation;
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::utils::transaction::Transaction;
 
+/// Time between two stacks while a key that turns the stacks view is held.
+pub const STACKS_HOLD_STEP: Duration = Duration::from_millis(170);
+
+/// Slow enough to still be moving when the next step of a held key arrives, so that the steps
+/// merge into one even turn.
+const STACKS_HOLD_ANIMATION: niri_config::Animation = niri_config::Animation {
+    off: false,
+    kind: niri_config::animations::Kind::Spring(niri_config::animations::SpringParams {
+        damping_ratio: 1.,
+        stiffness: 180,
+        epsilon: 0.0001,
+    }),
+};
+
 impl<W: LayoutElement> Layout<W> {
     pub fn collections(&self) -> Vec<niri_ipc::Collection> {
         if !self.options.layout.collections.enabled {
@@ -965,6 +979,10 @@ impl<W: LayoutElement> Layout<W> {
                 .unwrap_or(0);
             target_idx > current_idx
         });
+        if self.stacks_view_is_open() {
+            self.turn_stacks_to(&output, target, current, requested_next, next);
+            return;
+        }
         if self.collection_switch.as_ref().is_some_and(|transition| {
             transition.output == output
                 && (self.collection_switch_pending.is_some()
@@ -1035,8 +1053,66 @@ impl<W: LayoutElement> Layout<W> {
                 0.,
                 duration,
             )),
+            turn: false,
+            held: false,
         });
         self.focus_collection_on_output(&output, &WorkspaceReference::Id(target));
+    }
+
+    /// Turn the carousel of the stacks view until `target` is in the middle. A turn that is still
+    /// going continues from its place at its speed, so steps in quick succession make one movement.
+    fn turn_stacks_to(
+        &mut self,
+        output: &Output,
+        target: u64,
+        current: u64,
+        side: bool,
+        next: Option<bool>,
+    ) {
+        let width = output_size(output).w;
+        let step = if side { width } else { -width };
+        let distance = self.stacks_turn_to(output, target, next).unwrap_or(step);
+        let held = self.stacks_rotation_held();
+        self.collection_switch_pending = None;
+        let old = self.collection_switch.take();
+        let (from, velocity) = match &old {
+            Some(old) if old.output == *output => (
+                old.offset(),
+                match &old.offset {
+                    CollectionSwitchOffset::Animation(animation) => animation.velocity(),
+                    CollectionSwitchOffset::Gesture { .. } => 0.,
+                },
+            ),
+            _ => (0., 0.),
+        };
+        if let Some(old) = old.filter(|old| old.output != *output) {
+            if let Some(monitor) = self.monitor_for_output_mut(&old.output) {
+                monitor.collection_switch_active = false;
+                monitor.collection_switch_offset_x = 0.;
+            }
+        }
+        let config = if held {
+            STACKS_HOLD_ANIMATION
+        } else {
+            self.options.animations.workspace_switch.0
+        };
+        self.collection_switch = Some(CollectionSwitchTransition {
+            output: output.clone(),
+            current_id: target,
+            other_id: Some(current),
+            other_offset_delta: -step,
+            side: step.signum(),
+            offset: CollectionSwitchOffset::Animation(Animation::new(
+                self.clock.clone(),
+                from + distance,
+                0.,
+                velocity,
+                config,
+            )),
+            turn: true,
+            held,
+        });
+        self.focus_collection_on_output(output, &WorkspaceReference::Id(target));
     }
 
     pub fn focus_collection_on_output(&mut self, output: &Output, reference: &WorkspaceReference) {
@@ -1145,6 +1221,8 @@ impl<W: LayoutElement> Layout<W> {
                 base,
                 tracker: SwipeTracker::new(),
             },
+            turn: false,
+            held: false,
         });
         true
     }
@@ -1363,6 +1441,10 @@ impl<W: LayoutElement> Layout<W> {
         if let Some((_, offset)) = &transition {
             self.note_stacks_rotation(*offset);
         }
+        let transition = transition.map(|(output, offset)| {
+            let offset = self.wrap_stacks_offset(&output, offset);
+            (output, offset)
+        });
         if let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set {
             for monitor in monitors {
                 if let Some((output, offset)) = &transition {

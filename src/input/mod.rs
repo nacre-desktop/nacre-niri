@@ -50,6 +50,7 @@ use self::resize_grab::ResizeGrab;
 use self::spatial_movement_grab::SpatialMovementGrab;
 #[cfg(feature = "dbus")]
 use crate::dbus::freedesktop_a11y::KbMonBlock;
+use crate::layout::collections::STACKS_HOLD_STEP;
 use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::niri::{CastTarget, PointerVisibility, State};
@@ -628,8 +629,20 @@ impl State {
             .niri
             .event_loop
             .insert_source(repeat_timer, move |_, _, state| {
+                // At the keyboard's own rate the stacks would fly past too fast to see.
+                let turns_stacks = state.niri.layout.stacks_view_is_open()
+                    && matches!(
+                        bind.action,
+                        Action::FocusCollectionNext | Action::FocusCollectionPrevious
+                    );
+                state.niri.layout.set_stacks_rotation_held(turns_stacks);
                 state.handle_bind(bind.clone());
-                TimeoutAction::ToDuration(repeat_duration)
+                state.niri.layout.set_stacks_rotation_held(false);
+                TimeoutAction::ToDuration(if turns_stacks {
+                    repeat_duration.max(STACKS_HOLD_STEP)
+                } else {
+                    repeat_duration
+                })
             })
             .unwrap();
 

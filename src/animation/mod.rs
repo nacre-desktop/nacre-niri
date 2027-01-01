@@ -297,6 +297,16 @@ impl Animation {
         self.value_at(self.clock.now())
     }
 
+    /// Current speed, in the units that `new()` takes as the initial velocity.
+    pub fn velocity(&self) -> f64 {
+        const STEP: Duration = Duration::from_millis(1);
+        let now = self.clock.now();
+        if self.start_time + self.duration <= now {
+            return 0.;
+        }
+        (self.value_at(now + STEP) - self.value_at(now)) / STEP.as_secs_f64() * self.clock.rate()
+    }
+
     /// Returns a value that stops at the target value after first reaching it.
     ///
     /// Best effort; not always exactly precise.

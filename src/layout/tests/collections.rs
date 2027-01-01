@@ -1,4 +1,5 @@
 use super::*;
+use crate::layout::collections::STACKS_HOLD_STEP;
 
 fn enabled_layout() -> Layout<TestWindow> {
     Layout::with_options(Clock::with_time(Duration::ZERO), Options::default())
@@ -1534,8 +1535,10 @@ fn columns_on(layout: &Layout<TestWindow>, output: &Output) -> Vec<(u64, f64, f6
     let geo = native.workspaces_render_geo().next().unwrap();
     let mut columns = vec![(shown, geo.loc.x, geo.size.w)];
     for preview in layout.collection_previews(output) {
-        if !columns.iter().any(|(id, ..)| *id == preview.id) {
-            columns.push((preview.id, preview.geometry.loc.x, preview.geometry.size.w));
+        // One entry per drawing: its workspaces share a place, a copy has another one.
+        let x = preview.geometry.loc.x;
+        if !columns.iter().any(|c| c.0 == preview.id && c.1 == x) {
+            columns.push((preview.id, x, preview.geometry.size.w));
         }
     }
     columns.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -1715,4 +1718,127 @@ fn rotating_two_stacks_never_makes_the_one_left_jump() {
         last = now;
     }
     assert!(last < 200., "it rests on the left, at {last}");
+}
+
+/// Press every `every` ms, `steps` times (a multiple of 5 ms), and check each 5 ms frame: whatever
+/// is on screen moved there from its place in the frame before, or came in at the edge. Returns the
+/// speeds.
+fn turn_without_jumps(count: usize, next: bool, held: bool, every: u64, steps: u64) -> Vec<f64> {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let output = layout.outputs().next().unwrap().clone();
+    let width = output_size(&output).w;
+    for idx in 1..count {
+        layout.create_collection(Some(format!("stack {idx}")));
+    }
+    layout.toggle_stacks_view();
+    settle(&mut layout, 5);
+    let order: Vec<_> = layout.collections.iter().map(|c| c.id).collect();
+    let start = order
+        .iter()
+        .position(|id| *id == shown(&layout, "output1"))
+        .unwrap();
+
+    let drawn = |layout: &Layout<TestWindow>| {
+        columns_on(layout, &output)
+            .into_iter()
+            .filter(|(_, x, w)| x + w > 1. && *x < width - 1.)
+            .collect::<Vec<_>>()
+    };
+    let mut speeds = Vec::new();
+    let mut before = drawn(&layout);
+    for ms in (0..every * steps).step_by(5) {
+        layout
+            .clock
+            .set_unadjusted(Duration::from_millis(5000 + ms));
+        if ms % every == 0 {
+            layout.set_stacks_rotation_held(held);
+            if next {
+                layout.focus_collection_next();
+            } else {
+                layout.focus_collection_previous();
+            }
+            layout.set_stacks_rotation_held(false);
+        }
+        layout.advance_animations();
+        layout.update_collection_switch_render_state();
+        let now = drawn(&layout);
+        // The stack opposite the shown one may appear when an even carousel starts to turn.
+        if ms > 0 || count % 2 == 1 {
+            let limit = jump(width);
+            for (id, x, w) in &now {
+                let from = before
+                    .iter()
+                    .filter(|b| b.0 == *id)
+                    .map(|b| x - b.1)
+                    .min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                let at_edge = (x + w).min(width - x) < limit;
+                assert!(
+                    from.is_some_and(|d| d.abs() < limit) || at_edge,
+                    "{count} stacks, {ms} ms: {id} appeared at {x}: {before:?} -> {now:?}"
+                );
+            }
+            for (id, x, w) in &before {
+                let stays = now.iter().any(|n| n.0 == *id && (n.1 - x).abs() < limit);
+                let at_edge = (x + w).min(width - x) < limit;
+                assert!(
+                    stays || at_edge,
+                    "{count} stacks, {ms} ms: {id} vanished at {x}: {before:?} -> {now:?}"
+                );
+            }
+        }
+        if let Some(speed) = now.iter().find_map(|(id, x, _)| {
+            let b = before.iter().find(|b| b.0 == *id)?;
+            ((x - b.1).abs() < jump(width)).then_some(x - b.1)
+        }) {
+            speeds.push(speed);
+        }
+        before = now;
+    }
+    settle(&mut layout, 60);
+    let steps = steps as usize % count;
+    let end = if next {
+        start + steps
+    } else {
+        start + count - steps
+    } % count;
+    assert_eq!(shown(&layout, "output1"), order[end], "every step counts");
+    speeds
+}
+
+/// More than this in one frame is a jump.
+fn jump(width: f64) -> f64 {
+    width * 0.15
+}
+
+#[test]
+fn holding_a_key_turns_the_stacks_evenly() {
+    let every = STACKS_HOLD_STEP.as_millis() as u64;
+    for count in [2, 3, 4, 5] {
+        for next in [true, false] {
+            let speeds = turn_without_jumps(count, next, true, every, 12);
+            // Once moving, it neither stops between two stacks nor turns back.
+            let moving = &speeds[speeds.len() / 4..];
+            let sign = if next { -1. } else { 1. };
+            let mean = moving.iter().sum::<f64>() / moving.len() as f64;
+            assert!(mean * sign > 0.);
+            for pair in moving.windows(4) {
+                let speed = pair.iter().sum::<f64>() / 4.;
+                assert!(
+                    speed * sign > mean * sign * 0.45 && speed * sign < mean * sign * 1.5,
+                    "{count} stacks: {speed} against {mean}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn quick_taps_turn_the_stacks_without_jumps() {
+    for next in [true, false] {
+        for every in [60, 120, 200] {
+            turn_without_jumps(3, next, false, every, 7);
+            turn_without_jumps(5, next, false, every, 7);
+        }
+    }
 }
