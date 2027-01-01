@@ -73,7 +73,7 @@ input {
 
 gestures {
     collection-switch {
-        // Horizontal swipes with this many fingers move between desks. Vertical four-finger
+        // Horizontal swipes with this many fingers move between stacks. Vertical four-finger
         // swipes continue to control the overview. Only 4 and 5 are supported.
         fingers 4
     }
@@ -411,7 +411,7 @@ binds {
     Mod+O repeat=false { toggle-overview; }
     Mod+Tab repeat=false { toggle-overview; }
 
-    // Collections group workspaces into separate desks (Nacre-Niri extension).
+    // Collections group workspaces into separate stacks (Nacre-Niri extension).
     Mod+Ctrl+Tab repeat=false { focus-collection-next; }
     Mod+Ctrl+Shift+Tab repeat=false { focus-collection-previous; }
     Mod+Ctrl+N repeat=false { create-collection; }
