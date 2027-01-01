@@ -14,7 +14,7 @@ use crate::niri::{Niri, OutputRenderElements};
 use crate::render_helpers::{render_to_vec as render_pixels, RenderCtx, RenderTarget};
 
 /// The zoom at which three stacks fit side by side on the narrower test output, 1920 wide.
-const THREE_STACKS_ZOOM: f64 = (1920. - 2. * 32. - 2. * 24.) / (3. * 1920.);
+const THREE_STACKS_ZOOM: f64 = (1920. - 2. * 24. - 2. * 24.) / (3. * 1920.);
 
 fn fixture() -> Fixture {
     fixture_with_workspace_shadow(true)
