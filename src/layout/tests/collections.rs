@@ -1720,8 +1720,9 @@ fn rotating_two_stacks_never_makes_the_one_left_jump() {
     assert!(last < 200., "it rests on the left, at {last}");
 }
 
-/// Press every `every` ms, `steps` times (a multiple of 5 ms), and check each 5 ms frame: whatever is on screen moved
-/// there from its place in the frame before, or came in at the edge. Returns the speeds.
+/// Press every `every` ms, `steps` times (a multiple of 5 ms), and check each 5 ms frame: whatever
+/// is on screen moved there from its place in the frame before, or came in at the edge. Returns the
+/// speeds.
 fn turn_without_jumps(count: usize, next: bool, held: bool, every: u64, steps: u64) -> Vec<f64> {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);

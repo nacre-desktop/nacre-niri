@@ -1222,8 +1222,8 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
         // The collection currently shown on this output uses the monitor's normal render path so
-        // its windows, workspace layers, shadows, hover behavior, and animation share one transform.
-        // The previews are the side columns only.
+        // its windows, workspace layers, shadows, hover behavior, and animation share one
+        // transform. The previews are the side columns only.
         for preview in previews {
             // Invisible rows need neither render-element traversal nor GPU allocation.
             if preview
@@ -1860,9 +1860,10 @@ fn nearest_way(distance: f64, turn: f64) -> f64 {
     distance - turn * (distance / turn).round()
 }
 
-/// Slide the carousel by `offset`, at most half a turn. Each stack is drawn on whichever side is then nearer to the
-/// middle. With `copies`, one going round the back is drawn on both sides as far as that distance
-/// from the middle, so that it leaves at one edge of the view while it comes in at the other.
+/// Slide the carousel by `offset`, at most half a turn. Each stack is drawn on whichever side is
+/// then nearer to the middle. With `copies`, one going round the back is drawn on both sides as far
+/// as that distance from the middle, so that it leaves at one edge of the view while it comes in at
+/// the other.
 fn wrap_columns(
     columns: &mut Vec<ColumnGeometry>,
     active: u64,
