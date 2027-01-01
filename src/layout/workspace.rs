@@ -121,13 +121,21 @@ pub struct Workspace<W: LayoutElement> {
     overview_urgencies: Vec<bool>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputId(String);
 
 impl OutputId {
     pub fn matches(&self, output: &Output) -> bool {
         let output_name = output.user_data().get::<OutputName>().unwrap();
         output_name.matches(&self.0)
+    }
+
+    pub(super) fn from_saved(id: String) -> Self {
+        Self(id)
+    }
+
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
     }
 }
 

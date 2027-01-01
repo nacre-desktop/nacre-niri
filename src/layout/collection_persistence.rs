@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use super::workspace::WorkspaceId;
+use super::stack_screens::{Arrangement, MAX_ARRANGEMENTS};
+use super::workspace::{OutputId, WorkspaceId};
 
 const STATE_VERSION: u32 = 1;
 const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
@@ -23,6 +24,7 @@ const MAX_COLLECTION_NAME_BYTES: usize = 256;
 const MAX_WORKSPACE_NAME_BYTES: usize = 256;
 const MAX_APP_ID_BYTES: usize = 1024;
 const MAX_TITLE_BYTES: usize = 2048;
+const MAX_SCREENS: usize = 16;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +36,9 @@ pub(crate) struct PersistedCollections {
     /// Historical routes stay here after their windows close or the user logs out.
     #[serde(default)]
     pub window_routes: Vec<PersistedWindowRoute>,
+    /// Which stack was on which screen, for every set of screens used. The latest is last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arrangements: Vec<PersistedArrangement>,
     /// Process-local IDs that tie persisted ordinals to their startup-created workspaces.
     #[serde(skip)]
     runtime_workspace_ids: HashMap<(String, usize), WorkspaceId>,
@@ -69,6 +74,33 @@ pub(crate) struct PersistedWindowRoute {
     pub title: Option<String>,
     pub collection: String,
     pub workspace: PersistedWorkspaceRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PersistedArrangement {
+    pub screens: Vec<PersistedScreen>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PersistedScreen {
+    pub screen: String,
+    /// Nothing for a stack without a name, which is not saved.
+    pub stack: Option<String>,
+}
+
+impl PersistedArrangement {
+    fn fits_persistence_limits(&self) -> bool {
+        let fits = |text: &String| !text.is_empty() && text.len() <= MAX_COLLECTION_NAME_BYTES;
+        // One screen shows whatever was used last, so there is nothing to put back.
+        (2..=MAX_SCREENS).contains(&self.screens.len())
+            && self
+                .screens
+                .iter()
+                .all(|s| fits(&s.screen) && s.stack.as_ref().is_none_or(fits))
+            && self.screens.iter().any(|s| s.stack.is_some())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +187,7 @@ impl PersistedCollections {
             version: STATE_VERSION,
             collections: Vec::new(),
             window_routes: Vec::new(),
+            arrangements: Vec::new(),
             runtime_workspace_ids: HashMap::new(),
         }
     }
@@ -163,6 +196,7 @@ impl PersistedCollections {
         self.version == other.version
             && self.collections == other.collections
             && self.window_routes == other.window_routes
+            && self.arrangements == other.arrangements
     }
 
     pub fn validate(&self) -> Result<(), PersistenceError> {
@@ -174,6 +208,14 @@ impl PersistedCollections {
         }
         if self.window_routes.len() > MAX_WINDOW_ROUTES {
             return Err(PersistenceError::Invalid("too many window routes"));
+        }
+        if self.arrangements.len() > MAX_ARRANGEMENTS
+            || !self
+                .arrangements
+                .iter()
+                .all(PersistedArrangement::fits_persistence_limits)
+        {
+            return Err(PersistenceError::Invalid("invalid screen arrangement"));
         }
         let mut workspace_names = std::collections::HashSet::new();
         for (idx, collection) in self.collections.iter().enumerate() {
@@ -431,6 +473,7 @@ impl PersistedCollections {
             version: self.version,
             collections: Vec::with_capacity(collections.len()),
             window_routes: Vec::with_capacity(routes.len()),
+            arrangements: Vec::new(),
             runtime_workspace_ids: std::mem::take(&mut self.runtime_workspace_ids),
         };
         let mut serialized_size =
@@ -444,6 +487,26 @@ impl PersistedCollections {
                 fitted.collections.push(collection);
             }
         }
+
+        for mut arrangement in std::mem::take(&mut self.arrangements) {
+            for screen in &mut arrangement.screens {
+                screen
+                    .stack
+                    .take_if(|name| !fitted.collections.iter().any(|c| c.name == *name));
+            }
+            let entry_size =
+                serde_json::to_vec(&arrangement).map_or(usize::MAX, |bytes| bytes.len());
+            // The name of the field, which an empty list leaves out, fits in the 32 bytes.
+            let additional = entry_size.saturating_add(32);
+            if arrangement.fits_persistence_limits()
+                && serialized_size.saturating_add(additional) <= MAX_STATE_BYTES
+            {
+                serialized_size += additional;
+                fitted.arrangements.push(arrangement);
+            }
+        }
+        let excess = fitted.arrangements.len().saturating_sub(MAX_ARRANGEMENTS);
+        fitted.arrangements.drain(..excess);
 
         let collection_indexes: HashMap<_, _> = fitted
             .collections
@@ -811,8 +874,50 @@ impl<W: super::LayoutElement> super::Layout<W> {
                 .copied()
                 .unwrap_or(usize::MAX)
         });
+        self.arrangements = prepared
+            .arrangements
+            .iter()
+            .map(|saved| Arrangement {
+                screens: saved
+                    .screens
+                    .iter()
+                    .map(|screen| {
+                        let stack = self
+                            .collections
+                            .iter()
+                            .find(|c| c.name.is_some() && c.name == screen.stack)
+                            .map(|c| c.id);
+                        (OutputId::from_saved(screen.screen.clone()), stack)
+                    })
+                    .collect(),
+            })
+            .collect();
         *state = prepared;
         true
+    }
+
+    /// Every remembered set of screens, with the one in use now as the latest.
+    pub(crate) fn persisted_arrangements(&self) -> Vec<PersistedArrangement> {
+        let current = self.current_arrangement();
+        let outputs: Vec<_> = self.monitors().map(|m| m.output()).collect();
+        self.arrangements
+            .iter()
+            .filter(|arrangement| !arrangement.is_for(&outputs))
+            .chain(&current)
+            .map(|arrangement| PersistedArrangement {
+                screens: arrangement
+                    .screens
+                    .iter()
+                    .map(|(screen, stack)| PersistedScreen {
+                        screen: screen.as_str().to_owned(),
+                        stack: stack.and_then(|id| {
+                            let collection = self.collections.iter().find(|c| c.id == id)?;
+                            collection.name.clone().filter(|_| collection.persistent)
+                        }),
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     fn take_workspace_by_name(&mut self, name: &str) -> Option<super::workspace::Workspace<W>> {
@@ -842,6 +947,9 @@ impl<W: super::LayoutElement> super::Layout<W> {
     pub(crate) fn persisted_fingerprint(&self) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
+        for monitor in self.monitors() {
+            (monitor.output_name(), monitor.collection_id).hash(&mut hasher);
+        }
         for collection in self.collections.iter().filter(|c| c.persistent) {
             (
                 collection.id,
@@ -1178,6 +1286,7 @@ mod tests {
                 collection: "work".into(),
                 workspace: PersistedWorkspaceRef::Name("editor".into()),
             }],
+            arrangements: Vec::new(),
             runtime_workspace_ids: HashMap::new(),
         }
     }

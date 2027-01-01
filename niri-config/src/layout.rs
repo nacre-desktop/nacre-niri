@@ -89,6 +89,9 @@ impl MergeWith<LayoutPart> for Layout {
             if let Some(off) = collections.off {
                 self.collections.enabled = !off.0;
             }
+            if let Some(restore) = collections.restore_screens {
+                self.collections.restore_screens = restore.0;
+            }
             // A present block describes the complete configured named-collection list. This
             // also lets config reloads remove names that were present in the previous config.
             self.collections.names = collections
@@ -151,6 +154,8 @@ pub struct LayoutPart {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Collections {
     pub enabled: bool,
+    /// Put the stacks back on their screens when the same screens are connected again.
+    pub restore_screens: bool,
     pub names: Vec<String>,
 }
 
@@ -158,6 +163,7 @@ impl Default for Collections {
     fn default() -> Self {
         Self {
             enabled: true,
+            restore_screens: true,
             names: Vec::new(),
         }
     }
@@ -169,6 +175,8 @@ pub struct CollectionsPart {
     pub on: Option<Flag>,
     #[knuffel(child)]
     pub off: Option<Flag>,
+    #[knuffel(child)]
+    pub restore_screens: Option<Flag>,
     #[knuffel(children(name = "collection"))]
     pub collection: Vec<CollectionPart>,
 }

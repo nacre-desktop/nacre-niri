@@ -495,6 +495,8 @@ impl<W: LayoutElement> Layout<W> {
             ws.set_output(None);
             ws.update_config(self.options.clone());
             ws.refresh(false, false);
+            // Peeking at the desktop belongs to the screen; no other one would end it.
+            ws.tiles_mut().for_each(|tile| tile.sync_peek(false));
         }
         if let Some(c) = self.collections.iter_mut().find(|c| c.id == id) {
             c.workspaces = workspaces;
@@ -555,6 +557,9 @@ impl<W: LayoutElement> Layout<W> {
 
     pub(super) fn add_collection_output(&mut self, output: Output, layout: Option<LayoutPart>) {
         let had_outputs = self.monitors().next().is_some();
+        self.remember_arrangement();
+        let before = self.current_arrangement();
+        let in_use = self.active_monitor_ref().and_then(|m| m.collection_id);
         self.configure_collections();
         let name = output.name();
         let home_id = self
@@ -795,10 +800,14 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
         }
+        self.restore_arrangement(before, in_use);
         self.flush_deferred_collection_retention();
     }
 
     pub(super) fn remove_collection_output(&mut self, output: &Output) {
+        self.remember_arrangement();
+        self.arrangement_undo = None;
+        let was_in_use = self.active_output() == Some(output);
         if self
             .collection_switch_pending
             .as_ref()
@@ -866,11 +875,12 @@ impl<W: LayoutElement> Layout<W> {
             }
         };
         self.collection_returns.remove(&output.name());
+        self.show_used_stack_instead_of_empty(id, was_in_use);
         self.clean_up_collections();
         self.flush_deferred_collection_retention();
     }
 
-    fn show_collection_on_output(&mut self, output_name: &str, id: u64) {
+    pub(super) fn show_collection_on_output(&mut self, output_name: &str, id: u64) {
         let Some((old_id, output, layout)) = self
             .monitors()
             .find(|m| m.output_name() == output_name)
@@ -1162,7 +1172,29 @@ impl<W: LayoutElement> Layout<W> {
         self.clean_up_collections();
     }
 
-    fn adjacent_collection(&self, next: bool) -> Option<u64> {
+    /// The next stack in order after `from`. Switching skips the ones on other screens: stepping
+    /// through stacks must not change what those show.
+    fn next_collection(
+        &self,
+        from: u64,
+        next: bool,
+        output: &Output,
+        skip_shown: bool,
+    ) -> Option<u64> {
+        let idx = self.collections.iter().position(|c| c.id == from)?;
+        let len = self.collections.len();
+        (1..len)
+            .map(|step| if next { step } else { len - step })
+            .map(|step| self.collections[(idx + step) % len].id)
+            .find(|id| {
+                !skip_shown
+                    || !self
+                        .monitors()
+                        .any(|m| m.output() != output && m.collection_id == Some(*id))
+            })
+    }
+
+    fn adjacent_collection(&self, next: bool, skip_shown: bool) -> Option<u64> {
         let active_output = self.active_output()?;
         let current = self
             .collection_switch_pending
@@ -1173,15 +1205,13 @@ impl<W: LayoutElement> Layout<W> {
                 self.active_monitor_ref()
                     .and_then(|monitor| monitor.collection_id)
             })?;
-        let idx = self.collections.iter().position(|c| c.id == current)?;
-        let len = self.collections.len();
-        Some(self.collections[(idx + if next { 1 } else { len - 1 }) % len].id)
+        self.next_collection(current, next, active_output, skip_shown)
     }
 
     pub fn collection_switch_gesture_begin(&mut self, output: &Output) -> bool {
         if !self.options.layout.collections.enabled
             || self.overview_open
-            || self.collections.len() < 2
+            || !self.collection_switch_gesture_available(output)
         {
             return false;
         }
@@ -1230,10 +1260,11 @@ impl<W: LayoutElement> Layout<W> {
     pub fn collection_switch_gesture_available(&self, output: &Output) -> bool {
         self.options.layout.collections.enabled
             && !self.overview_open
-            && self.collections.len() > 1
             && self
                 .monitor_for_output(output)
-                .is_some_and(|monitor| monitor.collection_id.is_some())
+                .and_then(|monitor| monitor.collection_id)
+                .and_then(|id| self.next_collection(id, true, output, true))
+                .is_some()
     }
 
     pub fn collection_switch_gesture_update(
@@ -1252,19 +1283,14 @@ impl<W: LayoutElement> Layout<W> {
         if offset.abs() >= 1. {
             let next = offset < 0.;
             let side = if next { 1. } else { -1. };
-            let index = self
-                .collections
-                .iter()
-                .position(|collection| collection.id == transition.current_id);
-            transition.other_id = index.and_then(|index| {
-                let len = self.collections.len();
-                (len > 1)
-                    .then(|| self.collections[(index + if next { 1 } else { len - 1 }) % len].id)
-            });
+            let (current, output) = (transition.current_id, transition.output.clone());
+            let other = self.next_collection(current, next, &output, true);
+            let transition = self.collection_switch.as_mut()?;
+            transition.other_id = other;
             transition.side = side;
             transition.other_offset_delta = side * width;
         }
-        let output = transition.output.clone();
+        let output = self.collection_switch.as_ref()?.output.clone();
         if let Some(monitor) = self.monitor_for_output_mut(&output) {
             monitor.collection_switch_offset_x = offset;
             monitor.collection_switch_active = true;
@@ -1471,12 +1497,12 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
     pub fn focus_collection_next(&mut self) {
-        if let Some(id) = self.adjacent_collection(true) {
+        if let Some(id) = self.adjacent_collection(true, true) {
             self.focus_collection_animated(&WorkspaceReference::Id(id), Some(true));
         }
     }
     pub fn focus_collection_previous(&mut self) {
-        if let Some(id) = self.adjacent_collection(false) {
+        if let Some(id) = self.adjacent_collection(false, true) {
             self.focus_collection_animated(&WorkspaceReference::Id(id), Some(false));
         }
     }
@@ -1562,12 +1588,12 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn move_window_to_collection_next(&mut self) {
-        if let Some(id) = self.adjacent_collection(true) {
+        if let Some(id) = self.adjacent_collection(true, false) {
             self.move_window_to_collection(&WorkspaceReference::Id(id));
         }
     }
     pub fn move_window_to_collection_previous(&mut self) {
-        if let Some(id) = self.adjacent_collection(false) {
+        if let Some(id) = self.adjacent_collection(false, false) {
             self.move_window_to_collection(&WorkspaceReference::Id(id));
         }
     }

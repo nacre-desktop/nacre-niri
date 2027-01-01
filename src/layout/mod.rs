@@ -104,6 +104,7 @@ pub mod opening_window;
 mod scratchpad;
 pub mod scrolling;
 pub mod shadow;
+mod stack_screens;
 pub mod tab_indicator;
 pub mod tile;
 pub mod workspace;
@@ -369,6 +370,10 @@ pub struct Layout<W: LayoutElement> {
     scratchpad_origins: Vec<(W::Id, WorkspaceId, bool)>,
     /// Collection to restore when a borrowed output collection returns home.
     collection_returns: HashMap<String, u64>,
+    /// Where the stacks were shown, for every set of screens used so far. The latest is last.
+    arrangements: Vec<stack_screens::Arrangement>,
+    /// Where they were before plugging in a screen put them back.
+    arrangement_undo: Option<stack_screens::Arrangement>,
     /// Configured workspaces awaiting their first matching output at startup.
     collection_pending_workspaces: Vec<WorkspaceId>,
     collection_overview: collection_overview::Overview,
@@ -786,6 +791,8 @@ impl<W: LayoutElement> Layout<W> {
             scratchpad_cycle: Vec::new(),
             scratchpad_origins: Vec::new(),
             collection_returns: HashMap::new(),
+            arrangements: Vec::new(),
+            arrangement_undo: None,
             collection_pending_workspaces: Vec::new(),
             collection_overview: collection_overview::Overview::default(),
             collection_switch: None,
@@ -835,6 +842,8 @@ impl<W: LayoutElement> Layout<W> {
             scratchpad_cycle: Vec::new(),
             scratchpad_origins: Vec::new(),
             collection_returns: HashMap::new(),
+            arrangements: Vec::new(),
+            arrangement_undo: None,
             collection_pending_workspaces: pending,
             collection_overview: collection_overview::Overview::default(),
             collection_switch: None,

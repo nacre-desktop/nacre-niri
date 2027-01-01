@@ -21,6 +21,7 @@ mod collections_extra;
 mod fullscreen;
 mod monitor_actions;
 mod scratchpad_pin;
+mod stack_screens;
 
 impl<W: LayoutElement> Default for Layout<W> {
     fn default() -> Self {
@@ -495,6 +496,12 @@ enum Op {
     CycleCollection(bool),
     SwapWorkspaceWithMonitor(bool),
     RotateWorkspaceSets(bool),
+    SwapStackWithMonitor(bool),
+    TradeStacks(
+        #[proptest(strategy = "1..=6usize")] usize,
+        #[proptest(strategy = "1..=6usize")] usize,
+    ),
+    UndoScreenRestore,
     RestoreLastHidden,
     RestoreCurrentWorkspaceHidden,
     MoveWindowToCollection(#[proptest(strategy = "1..=5u8")] u8),
@@ -964,6 +971,16 @@ impl Op {
             Op::RestoreCurrentWorkspaceHidden => layout.restore_current_workspace_hidden_windows(),
             Op::SwapWorkspaceWithMonitor(next) => layout.swap_workspace_with_monitor(next),
             Op::RotateWorkspaceSets(next) => layout.rotate_workspace_sets(next),
+            Op::SwapStackWithMonitor(next) => layout.swap_stack_with_monitor(next),
+            Op::TradeStacks(a, b) => {
+                let id = |number: usize| layout.collections().get(number - 1).map(|s| s.id);
+                if let (Some(a), Some(b)) = (id(a), id(b)) {
+                    layout.trade_stacks(a, b);
+                }
+            }
+            Op::UndoScreenRestore => {
+                layout.undo_screen_restore();
+            }
             Op::CycleCollection(next) => {
                 if next {
                     layout.focus_collection_next();

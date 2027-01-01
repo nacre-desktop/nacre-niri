@@ -14,6 +14,13 @@ fn shown(layout: &Layout<TestWindow>, output: &str) -> u64 {
         .id
 }
 
+/// Screens that return get what the fallback rules give them, not what they showed before.
+fn without_screen_memory(layout: &mut Layout<TestWindow>) {
+    let mut config = Config::default();
+    config.layout.collections.restore_screens = false;
+    layout.update_config(&config);
+}
+
 fn add_window(layout: &mut Layout<TestWindow>, id: usize) {
     Op::AddWindow {
         params: TestWindowParams::new(id),
@@ -85,7 +92,7 @@ fn first_collection_swipe_frame_uses_only_the_axis_recognition_event() {
 }
 
 #[test]
-fn collection_swipe_to_a_collection_shown_elsewhere_leases_only_on_commit() {
+fn collection_swipe_skips_a_collection_shown_elsewhere() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     Op::AddOutput(2).apply(&mut layout);
@@ -94,22 +101,23 @@ fn collection_swipe_to_a_collection_shown_elsewhere_leases_only_on_commit() {
         .find(|output| output.name() == "output1")
         .unwrap()
         .clone();
+    let elsewhere = shown(&layout, "output2");
+    assert!(!layout.collection_switch_gesture_begin(&output1));
+
+    Op::FocusOutput(1).apply(&mut layout);
+    add_window(&mut layout, 1);
     let source = shown(&layout, "output1");
-    let target = shown(&layout, "output2");
-
-    assert!(layout.collection_switch_gesture_begin(&output1));
-    layout.collection_switch_gesture_update(-180., Duration::from_millis(10));
-    assert_eq!(shown(&layout, "output1"), source);
-    assert_eq!(shown(&layout, "output2"), target);
-    layout.collection_switch_gesture_end(true);
-    assert_eq!(shown(&layout, "output1"), source);
-    assert_eq!(shown(&layout, "output2"), target);
-
-    assert!(layout.collection_switch_gesture_begin(&output1));
-    layout.collection_switch_gesture_update(-180., Duration::from_millis(20));
-    layout.collection_switch_gesture_end(false);
-    assert_eq!(shown(&layout, "output1"), target);
-    assert_eq!(shown(&layout, "output2"), source);
+    let target = layout.create_collection(Some("desk".into()));
+    layout.focus_collection(&WorkspaceReference::Id(source));
+    for commit in [false, true] {
+        assert!(layout.collection_switch_gesture_begin(&output1));
+        layout.collection_switch_gesture_update(-180., Duration::from_millis(10));
+        assert_eq!(shown(&layout, "output1"), source);
+        layout.collection_switch_gesture_end(!commit);
+        let expected = if commit { target } else { source };
+        assert_eq!(shown(&layout, "output1"), expected);
+        assert_eq!(shown(&layout, "output2"), elsewhere);
+    }
     layout.verify_invariants();
 }
 
@@ -154,11 +162,17 @@ fn incoming_collection_fit_transform_matches_different_output_size_and_scale() {
         .active_workspace_ref()
         .id()
         .get();
+    // The stack of an unplugged screen keeps that screen's size until it is shown.
+    Op::FocusOutput(1).apply(&mut layout);
+    add_window(&mut layout, 1);
+    Op::FocusOutput(2).apply(&mut layout);
+    add_window(&mut layout, 2);
+    layout.remove_output(&output2);
     assert!(layout.collection_switch_gesture_begin(&output1));
     layout.collection_switch_gesture_update(-180., Duration::from_millis(10));
     let (incoming, incoming_x) = layout
         .collection_switch_render_workspace(&output1)
-        .expect("desk from the other output is available to preview");
+        .expect("stack of the unplugged output is available to preview");
     assert_eq!(incoming.view_size(), Size::from((900., 600.)));
     assert_eq!(incoming_x, 160.);
     let expected = (0.5, Point::from((135., 0.)));
@@ -261,6 +275,7 @@ fn unname_and_disable_clear_persisted_workspace_retention() {
 fn unplug_keeps_collection_detached() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
+    add_window(&mut layout, 9);
     let laptop = shown(&layout, "output1");
     Op::AddOutput(2).apply(&mut layout);
     Op::FocusOutput(2).apply(&mut layout);
@@ -308,6 +323,7 @@ fn replug_restores_collection_and_laptop_previous() {
 #[test]
 fn replug_after_connected_swap_restores_both_home_collections() {
     let mut layout = enabled_layout();
+    without_screen_memory(&mut layout);
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
     let laptop = shown(&layout, "output1");
@@ -392,6 +408,7 @@ fn reconnect_after_all_outputs_removed_prefers_recent_hidden_desk_over_unused_co
 #[test]
 fn replug_after_focusing_current_borrowed_collection_does_not_duplicate_it() {
     let mut layout = enabled_layout();
+    without_screen_memory(&mut layout);
     Op::AddOutput(5).apply(&mut layout);
     let output5_home = shown(&layout, "output5");
     Op::AddOutput(1).apply(&mut layout);
@@ -399,7 +416,7 @@ fn replug_after_focusing_current_borrowed_collection_does_not_duplicate_it() {
     check_ops_on_layout(
         &mut layout,
         [
-            Op::CycleCollection(false),
+            Op::SwapStackWithMonitor(false),
             Op::RemoveOutput(5),
             Op::FocusCollection(1),
             Op::AddScaledOutput {
@@ -417,6 +434,7 @@ fn replug_after_focusing_current_borrowed_collection_does_not_duplicate_it() {
 #[test]
 fn replug_does_not_swap_away_for_a_return_collection_already_shown_elsewhere() {
     let mut layout = enabled_layout();
+    without_screen_memory(&mut layout);
     Op::AddOutput(5).apply(&mut layout);
     Op::AddOutput(1).apply(&mut layout);
     Op::AddOutput(2).apply(&mut layout);
@@ -450,6 +468,7 @@ fn replug_does_not_swap_away_for_a_return_collection_already_shown_elsewhere() {
 fn emptied_detached_collection_is_removed() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
+    add_window(&mut layout, 9);
     Op::AddOutput(2).apply(&mut layout);
     Op::FocusOutput(2).apply(&mut layout);
     add_window(&mut layout, 1);
@@ -608,7 +627,13 @@ fn layout_with_unnamed_desk_during_workspace_switch() -> (Layout<TestWindow>, u6
             Op::CreateCollection(Some(9)),
             Op::CreateCollection(Some(3)),
             Op::AddOutput(2),
+            Op::FocusOutput(2),
+            Op::AddWindow {
+                params: TestWindowParams::new(20),
+            },
+            Op::FocusOutput(1),
             Op::RemoveOutput(1),
+            Op::CloseWindow(20),
         ],
     );
     check_ops_on_layout(
@@ -1430,7 +1455,13 @@ proptest! {
                 Op::CreateCollection(Some(9)),
                 Op::CreateCollection(Some(3)),
                 Op::AddOutput(2),
+                Op::FocusOutput(2),
+                Op::AddWindow {
+                    params: TestWindowParams::new(20),
+                },
+                Op::FocusOutput(1),
                 Op::RemoveOutput(1),
+                Op::CloseWindow(20),
             ],
         );
         assert!(layout.active_output().is_some());

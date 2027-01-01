@@ -94,7 +94,7 @@ fn monitor_workspace_exchange_of_empty_boundary_preserves_all_windows() {
 }
 
 #[test]
-fn workspace_set_rotation_preserves_hidden_desks_pins_selection_and_collection_identity() {
+fn rotation_moves_whole_stacks_and_leaves_hidden_ones_pins_and_focus() {
     let mut layout = layout(true, false);
     populate(&mut layout, 3);
     layout.toggle_window_pinned(Some(&1));
@@ -124,8 +124,9 @@ fn workspace_set_rotation_preserves_hidden_desks_pins_selection_and_collection_i
         .collect();
     layout.rotate_workspace_sets(true);
     for id in 1..=3 {
-        assert_eq!(monitor(&layout, id).collection_id, before[id - 1].0);
-        assert_eq!(selected(&layout, id).0, before[(id + 1) % 3].1);
+        let (stack, workspace) = before[(id + 1) % 3];
+        assert_eq!(monitor(&layout, id).collection_id, stack);
+        assert_eq!(selected(&layout, id).0, workspace);
     }
     assert!(monitor(&layout, 1).pinned_workspace.has_window(&1));
     assert_eq!(layout.active_output().unwrap().name(), "output1");

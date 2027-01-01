@@ -2897,6 +2897,7 @@ impl Niri {
         };
         let mut next = previous.clone();
         next.collections = self.layout.persisted_collection_snapshot();
+        next.arrangements = self.layout.persisted_arrangements();
         let locations = self.layout.persisted_workspace_locations();
         next.migrate_routes_to_runtime_locations(&previous, &locations);
 

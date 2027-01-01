@@ -52,8 +52,8 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// Rotate the shown workspace sets, explicitly adopting their destination outputs as home.
-    /// Collection identities, hidden desks, pinned overlays, and physical focus stay in place.
+    /// Move every shown stack to the next screen, with its name, number and windows. Hidden stacks,
+    /// pinned windows and the focused screen stay as they are.
     pub fn rotate_workspace_sets(&mut self, next: bool) {
         if !self.options.layout.collections.enabled {
             return;
@@ -74,6 +74,7 @@ impl<W: LayoutElement> Layout<W> {
         };
         for target in order {
             let (a, b) = two_monitors(monitors, ring[0], target);
+            std::mem::swap(&mut a.collection_id, &mut b.collection_id);
             std::mem::swap(&mut a.workspaces, &mut b.workspaces);
             std::mem::swap(&mut a.active_workspace_idx, &mut b.active_workspace_idx);
             std::mem::swap(&mut a.previous_workspace_id, &mut b.previous_workspace_id);
@@ -84,6 +85,9 @@ impl<W: LayoutElement> Layout<W> {
             }
             rebind_stack(monitor);
         }
+        // These name the stack to go back to on a screen, which the rotation has just replaced.
+        self.collection_returns.clear();
+        self.clean_up_collections();
     }
 }
 

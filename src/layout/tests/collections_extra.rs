@@ -191,6 +191,9 @@ fn window_focus_updates_hidden_desk_mru_for_later_hotplug() {
     let mut layout = collections_layout();
     check_ops_on_layout(&mut layout, [Op::AddOutput(1), Op::AddOutput(2)]);
     let output2 = output(&layout, 2);
+    layout.focus_output(&output2);
+    add_window(&mut layout, 91);
+    check_ops_on_layout(&mut layout, [Op::FocusOutput(1)]);
     let recent = layout.create_collection(Some("recent-focus".into()));
     add_window(&mut layout, 90);
 
