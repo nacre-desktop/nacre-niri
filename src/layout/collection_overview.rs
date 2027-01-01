@@ -1143,25 +1143,13 @@ impl<W: LayoutElement> Layout<W> {
                 .filter(|column| column.id == collection.id)
                 .map(move |column| (collection, column))
         }) {
-            let name = collection.name.clone().unwrap_or_else(|| {
-                collection.original_output.clone().unwrap_or_else(|| {
-                    format!(
-                        "Collection {}",
-                        self.collections
-                            .iter()
-                            .position(|c| c.id == collection.id)
-                            .unwrap()
-                            + 1
-                    )
-                })
-            });
+            // Unnamed ones are numbered as in Nacre's stack menu.
+            let index = self.collections.iter().position(|c| c.id == collection.id);
+            let name = collection
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("Stack {}", index.unwrap_or(0) + 1));
             if stacks_view {
-                // Unnamed ones are numbered as in Nacre's desk menu.
-                let index = self.collections.iter().position(|c| c.id == collection.id);
-                let name = collection
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| format!("Desk {}", index.unwrap_or(0) + 1));
                 if let Some(label) = self.collection_overview.pill(
                     ctx.renderer,
                     collection.id,

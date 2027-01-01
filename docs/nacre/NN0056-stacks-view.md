@@ -1,7 +1,7 @@
 # NN0056 — a view of all stacks
 
 `toggle-collections-view` opens the overview zoomed out until every hidden collection
-(a "stack" here, a "desk" in Nacre's menus) fits next to the shown one. `toggle-overview` keeps its own
+(a "stack" here and in Nacre's menus) fits next to the shown one. `toggle-overview` keeps its own
 zoom and shows only the current stack: other stacks and the scratchpad are drawn in the stacks view
 alone. Used while the overview is open, the action zooms out from there without a jump, and
 the other stacks come in from the sides.
