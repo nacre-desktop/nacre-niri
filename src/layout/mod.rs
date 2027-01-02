@@ -3700,10 +3700,14 @@ impl<W: LayoutElement> Layout<W> {
             // Shown stacks use Monitor::update_render_elements. Hidden workspaces only
             // prepare after source/layout changes; periodic refreshes do not invalidate them.
             let overview = &self.stack_overview;
+            // A shown stack going round the back has a preview on the other side, too.
+            let shown = self.monitors().filter(|_| self.stacks_view.is_some());
             overview.retain_sources(
                 self.stacks
                     .iter()
-                    .flat_map(|stack| stack.workspaces.iter().map(|workspace| workspace.id()))
+                    .flat_map(|stack| stack.workspaces.iter())
+                    .chain(shown.flat_map(|monitor| monitor.workspaces.iter()))
+                    .map(|workspace| workspace.id())
                     .chain(std::iter::once(self.scratchpad.id())),
                 self.monitors().map(|monitor| monitor.output().clone()),
             );

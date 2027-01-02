@@ -1872,7 +1872,7 @@ fn turn_without_jumps(count: usize, next: bool, held: bool, every: u64, steps: u
         layout.update_stack_switch_render_state();
         let now = drawn(&layout);
         // The stack opposite the shown one may appear when an even carousel starts to turn.
-        if ms > 0 || count % 2 == 1 {
+        if ms > 0 || count % 2 == 1 || count == 2 {
             let limit = jump(width);
             for (id, x, w) in &now {
                 let from = before
@@ -1917,6 +1917,44 @@ fn turn_without_jumps(count: usize, next: bool, held: bool, every: u64, steps: u
 /// More than this in one frame is a jump.
 fn jump(width: f64) -> f64 {
     width * 0.15
+}
+
+#[test]
+fn the_only_other_stack_stays_on_both_sides() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let output = layout.outputs().next().unwrap().clone();
+    let width = output_size(&output).w;
+    let second = layout.create_stack(None);
+    layout.toggle_stacks_view();
+    settle(&mut layout, 5);
+    let sides = |layout: &Layout<TestWindow>| {
+        let columns = columns_on(layout, &output);
+        let [left, middle, right] = columns[..] else {
+            panic!("{columns:?}");
+        };
+        assert_eq!((left.0, middle.0), (right.0, shown(layout, "output1")));
+        assert_ne!(left.0, middle.0);
+        assert!(left.1 >= 0. && right.1 + right.2 <= width, "{columns:?}");
+        assert!(
+            (left.1 + right.1 + right.2 - width).abs() < 2.,
+            "{columns:?}"
+        );
+    };
+    sides(&layout);
+    for second in 1..=3 {
+        layout.focus_stack_next();
+        settle(&mut layout, 5 + 5 * second);
+        sides(&layout);
+    }
+    // A third one takes the place of the second drawing.
+    layout.create_stack(None);
+    settle(&mut layout, 40);
+    let mut ids: Vec<_> = columns_on(&layout, &output).iter().map(|c| c.0).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), 3);
+    assert!(ids.contains(&second));
 }
 
 #[test]

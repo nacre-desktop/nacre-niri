@@ -354,8 +354,8 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
                         )
                     ))
                     .count(),
-                if millis == 0 { 8 } else { 9 },
-                "each output has seven buttons, its own shown stack and one hidden side column"
+                if millis == 0 { 8 } else { 10 },
+                "each output has seven buttons, its own shown stack and the hidden one on both sides"
             );
             let signature = element_signature(&elements);
             let cached = fixture.niri().layout.stack_overview_cache_counts();
@@ -762,12 +762,17 @@ fn egl_overview_shadow_bounds_contain_hidden_workspace_preview_on_both_scales() 
                             .collect()
                     })
                     .unwrap();
+                // The hidden stack is drawn on both sides of the shown one.
+                let output = fixture.niri_output(output_idx);
+                let middle = output.current_mode().unwrap().size.w / 2;
                 let shadow_bounds: Vec<_> = shadow_ids
                     .iter()
-                    .filter_map(|ids| {
+                    .flat_map(|ids| [(ids, true), (ids, false)])
+                    .filter_map(|(ids, left)| {
                         shadows
                             .iter()
                             .filter(|(id, _)| ids.contains(id))
+                            .filter(|(_, geo)| (geo.loc.x + geo.size.w / 2 < middle) == left)
                             .map(|(_, geometry)| *geometry)
                             .reduce(|a, b| a.merge(b))
                     })
@@ -966,6 +971,104 @@ fn egl_switching_stacks_in_the_overview_keeps_both_zoomed_out() {
         .collect();
     assert!(!heights.is_empty());
     assert!(heights.iter().all(|h| *h <= 1800 / 2 + 1), "{heights:?}");
+}
+
+#[test]
+fn egl_two_stacks_redraw_nothing_at_rest() {
+    let mut config = Config::parse_mem(
+        "output \"headless-1\" { scale 1.0; }
+        layout { border { on; width 2; active-color \"#ec6631\"; }; }",
+    )
+    .unwrap();
+    config.layout.stacks.enabled = true;
+    config.hotkey_overlay.skip_at_startup = true;
+    let mut fixture = Fixture::with_config(config);
+    fixture
+        .niri_state()
+        .backend
+        .headless()
+        .add_renderer()
+        .unwrap();
+    fixture.add_output(1, (1920, 1080));
+    let client = fixture.add_client();
+    let half = u32::MAX / 2;
+    fixture.niri().layout.create_stack(None);
+    colored_window(&mut fixture, client, 900, [half, u32::MAX, half]);
+    fixture.niri_complete_animations();
+    set_time(fixture.niri(), Duration::ZERO);
+    fixture.niri().layout.focus_stack_next();
+    colored_window(&mut fixture, client, 700, [u32::MAX, half, half]);
+    // The plain overview has the same line, around the shown stack only.
+    let outlines = |fixture: &mut Fixture| {
+        let (elements, _) = output_elements(fixture, 1);
+        elements
+            .iter()
+            .filter(|element| {
+                matches!(
+                    element,
+                    OutputRenderElements::StackOverview(
+                        crate::layout::StackOverviewRenderElement::Outline(_)
+                    )
+                )
+            })
+            .count()
+    };
+    fixture.niri().layout.toggle_overview();
+    set_time(fixture.niri(), Duration::from_secs(3));
+    fixture.niri().advance_animations();
+    let plain = outlines(&mut fixture);
+    assert!(plain >= 4 && plain % 4 == 0, "{plain}");
+    fixture.niri().layout.toggle_stacks_view();
+    set_time(fixture.niri(), Duration::from_secs(5));
+    fixture.niri().advance_animations();
+    assert!(outlines(&mut fixture) >= 3 * 4);
+    // The other stack is drawn twice, which must not make either drawing change every frame.
+    output_elements(&mut fixture, 1);
+    let (first, scale) = output_elements(&mut fixture, 1);
+    let (second, _) = output_elements(&mut fixture, 1);
+    assert_eq!(element_signature(&first), element_signature(&second));
+    let labels = first.iter().filter(|element| {
+        matches!(
+            element,
+            OutputRenderElements::StackOverview(crate::layout::StackOverviewRenderElement::Label(
+                _
+            ))
+        )
+    });
+    // One screen has no button to rotate screens.
+    assert_eq!(labels.count(), 6 + 3);
+    let mut tracker = damage_tracker(&fixture, 1);
+    tracker.damage_output(1, &first).unwrap();
+    assert!(tracker.damage_output(1, &second).unwrap().0.is_none());
+    let size = fixture.niri_output(1).current_mode().unwrap().size;
+    let pixels = fixture
+        .niri_state()
+        .backend
+        .with_primary_renderer(|renderer| {
+            render_pixels(
+                renderer,
+                size,
+                Scale::from(scale),
+                Transform::Normal,
+                Fourcc::Abgr8888,
+                second.iter().rev(),
+            )
+            .unwrap()
+        })
+        .unwrap();
+    if let Some(dir) = std::env::var_os("NACRE_STACKS_VIEW_DIR") {
+        let file = std::fs::File::create(std::path::Path::new(&dir).join("stacks-two.png"));
+        crate::utils::write_png_rgba8(file.unwrap(), size.w as u32, size.h as u32, &pixels)
+            .unwrap();
+    }
+    // Both sides look the same.
+    let green = |range: std::ops::Range<usize>| {
+        let row = pixels.chunks_exact(4).enumerate();
+        row.filter(|(i, p)| range.contains(&(i % size.w as usize)) && p[1] > 250 && p[0] < 140)
+            .count()
+    };
+    let (left, right) = (green(0..640), green(1280..1920));
+    assert!(left > 2_000 && left.abs_diff(right) < 500, "{left} {right}");
 }
 
 #[test]

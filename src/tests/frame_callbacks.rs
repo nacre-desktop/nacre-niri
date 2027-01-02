@@ -26,6 +26,56 @@ fn wait_until(
 }
 
 #[test]
+fn windows_of_a_hidden_stack_draw_at_full_speed_while_its_preview_shows() {
+    let mut config = niri_config::Config::default();
+    config.layout.stacks.enabled = true;
+    let mut f = Fixture::with_config(config);
+    f.add_output(1, (1920, 1080));
+    f.add_output(2, (1920, 1080));
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(100, 100);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.niri().layout.create_stack(None);
+    f.niri_complete_animations();
+    f.double_roundtrip(id);
+
+    // How many of ten quick frames the window gets to draw.
+    let mut drawn = |f: &mut Fixture| {
+        (0..10)
+            .filter(|_| {
+                let window = f.client(id).window(&surface);
+                let frame = window.frame();
+                window.commit();
+                f.double_roundtrip(id);
+                for output in [1, 2] {
+                    // What a display's refresh does.
+                    let output = f.niri_output(output);
+                    let state = f.niri().output_state.get_mut(&output).unwrap();
+                    state.frame_callback_sequence = state.frame_callback_sequence.wrapping_add(1);
+                    f.niri().send_frame_callbacks(&output);
+                }
+                f.double_roundtrip(id);
+                frame.done.load(Ordering::Relaxed)
+            })
+            .count()
+    };
+    assert!(drawn(&mut f) <= 1, "nobody sees it");
+    f.niri().layout.toggle_stacks_view();
+    f.niri_complete_animations();
+    assert_eq!(drawn(&mut f), 10);
+    f.niri().layout.toggle_stacks_view();
+    f.niri_complete_animations();
+    assert!(drawn(&mut f) <= 1, "hidden again");
+}
+
+#[test]
 fn fallback_frame_timer_serves_throttled_surface_then_stops() {
     let mut f = Fixture::new();
     f.add_output(1, (1920, 1080));
