@@ -1,5 +1,7 @@
 use super::*;
+use crate::layout::stack_persistence::PersistedStacks;
 use crate::layout::stacks::STACKS_HOLD_STEP;
+use crate::layout::StackNameEdit;
 
 fn enabled_layout() -> Layout<TestWindow> {
     Layout::with_options(Clock::with_time(Duration::ZERO), Options::default())
@@ -499,7 +501,7 @@ fn laptop_virtual_stack_rotates() {
 }
 
 #[test]
-fn empty_laptop_home_remains_available_and_empty_virtual_desk_expires() {
+fn a_new_stack_gets_a_name_and_stays_while_it_is_empty() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     let home = shown(&layout, "output1");
@@ -511,8 +513,99 @@ fn empty_laptop_home_remains_available_and_empty_virtual_desk_expires() {
     layout.clock.set_complete_instantly(true);
     layout.update_render_elements(None);
     layout.clock.set_complete_instantly(false);
-    assert!(!layout.stacks().iter().any(|other| other.id == stack));
+    let name = |layout: &Layout<TestWindow>, id| {
+        let stacks = layout.stacks();
+        stacks.into_iter().find(|other| other.id == id)?.name
+    };
+    assert_eq!(name(&layout, stack).as_deref(), Some("Stack 2"));
     layout.verify_invariants();
+
+    // The next one takes a free name, also when the user typed a default one differently.
+    let rename = |layout: &mut Layout<TestWindow>, id, name: Option<&str>| {
+        layout.set_stack_name(&WorkspaceReference::Id(id), name.map(str::to_owned))
+    };
+    assert!(rename(&mut layout, stack, Some("stack3")));
+    let second = layout.create_stack(None);
+    assert_eq!(name(&layout, second).as_deref(), Some("Stack 2"));
+    let third = layout.create_stack(None);
+    assert_eq!(name(&layout, third).as_deref(), Some("Stack 4"));
+
+    // Clearing the name in the view of all stacks gives back a default one.
+    layout.toggle_stacks_view();
+    layout.start_stack_rename(Some(stack));
+    layout.edit_stack_name(StackNameEdit::Backspace);
+    assert!(layout.edit_stack_name(StackNameEdit::Commit));
+    layout.cancel_stacks_view();
+    assert_eq!(name(&layout, stack).as_deref(), Some("Stack 3"));
+    assert_eq!(layout.persisted_stack_snapshot().len(), 3);
+
+    assert!(rename(&mut layout, second, Some("Work")));
+    let labels = [home, stack, second].map(|id| layout.stack_label(id).replace('\u{2002}', " "));
+    assert_eq!(labels, ["1 Stack", "2 Stack", "3 Work"]);
+
+    assert!(layout.remove_stack(Some(&WorkspaceReference::Id(stack))));
+    assert_eq!(name(&layout, stack), None);
+    layout.verify_invariants();
+}
+
+#[test]
+fn a_new_stack_has_as_many_workspaces_as_the_config_declares() {
+    let declared = |output: Option<&str>, n: usize| -> Vec<_> {
+        (0..n)
+            .map(|i| niri_config::Workspace {
+                name: niri_config::workspace::WorkspaceName(format!("{output:?} {i}")),
+                open_on_output: output.map(str::to_owned),
+                layout: None,
+            })
+            .collect()
+    };
+    let config = Config {
+        workspaces: [declared(None, 6), declared(Some("output2"), 2)].concat(),
+        ..Default::default()
+    };
+    let mut layout: Layout<TestWindow> = Layout::new(Clock::with_time(Duration::ZERO), &config);
+    Op::AddOutput(1).apply(&mut layout);
+    let home = shown(&layout, "output1");
+    let stack = layout.create_stack(None);
+    let count = |layout: &Layout<TestWindow>, id| layout.stack_workspaces(id).count();
+    assert_eq!(count(&layout, stack), 6);
+    layout.verify_invariants();
+
+    // They stay when the last one is used, emptied and left, and while the stack is hidden.
+    for op in [
+        Op::FocusWorkspace(5),
+        Op::AddWindow {
+            params: TestWindowParams::new(1),
+        },
+    ] {
+        op.apply(&mut layout);
+    }
+    assert_eq!(count(&layout, stack), 7);
+    Op::CloseWindow(1).apply(&mut layout);
+    Op::FocusWorkspace(0).apply(&mut layout);
+    layout.focus_stack(&WorkspaceReference::Id(home));
+    layout.clock.set_complete_instantly(true);
+    layout.update_render_elements(None);
+    layout.clock.set_complete_instantly(false);
+    assert!(count(&layout, stack) >= 6);
+    layout.verify_invariants();
+
+    // A stack saved with fewer workspaces gets the rest at the next login.
+    let mut saved = PersistedStacks::empty();
+    saved.stacks = layout.persisted_stack_snapshot();
+    saved
+        .stacks
+        .iter_mut()
+        .for_each(|s| s.workspaces.truncate(1));
+    let mut next: Layout<TestWindow> = Layout::new(Clock::with_time(Duration::ZERO), &config);
+    assert!(next.restore_persisted_stacks(&mut saved));
+    Op::AddOutput(1).apply(&mut next);
+    let restored = next
+        .stacks()
+        .into_iter()
+        .find(|s| s.name.as_deref() == Some("Stack 2"));
+    assert_eq!(count(&next, restored.unwrap().id), 6);
+    next.verify_invariants();
 }
 
 #[test]
@@ -1063,6 +1156,7 @@ fn empty_hidden_source_is_kept_until_overview_drop_finishes() {
         .unwrap()
         .clone();
     let source = layout.create_stack(None);
+    layout.set_stack_name(&WorkspaceReference::Id(source), None);
     add_window(&mut layout, 41);
     let target = layout.create_stack(Some("destination".into()));
     add_window(&mut layout, 42);

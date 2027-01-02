@@ -80,6 +80,7 @@ fn renamed_runtime_stack_survives_becoming_empty_while_hidden() {
         .all(|workspace| !workspace.has_windows()));
 
     let unnamed = layout.create_stack(None);
+    layout.set_stack_name(&WorkspaceReference::Id(unnamed), None);
     add_window(&mut layout, 11);
     layout.focus_stack(&WorkspaceReference::Id(home));
     layout.remove_window(&11, Transaction::new()).unwrap();

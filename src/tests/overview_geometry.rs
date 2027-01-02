@@ -553,7 +553,9 @@ fn egl_stack_swipe_clips_each_full_stack_on_fractional_and_other_output_scales()
         niri_config::WorkspaceReference::Id(shown.unwrap().id)
     };
     let larger = id(&mut fixture, 2);
-    fixture.niri().layout.create_stack(None);
+    let stack = fixture.niri().layout.create_stack(None);
+    let stack = niri_config::WorkspaceReference::Id(stack);
+    fixture.niri().layout.set_stack_name(&stack, None);
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
 
@@ -636,7 +638,9 @@ fn egl_stack_swipe_clips_each_full_stack_on_fractional_and_other_output_scales()
     fixture.niri().layout.focus_output(&output2);
     fixture.niri().layout.focus_stack(&larger);
     fixture.niri().layout.focus_output(&output1);
-    fixture.niri().layout.create_stack(None);
+    let stack = fixture.niri().layout.create_stack(None);
+    let stack = niri_config::WorkspaceReference::Id(stack);
+    fixture.niri().layout.set_stack_name(&stack, None);
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
     assert!(fixture.niri().layout.stack_switch_gesture_begin(&output2));

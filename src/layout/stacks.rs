@@ -175,6 +175,52 @@ impl<W: LayoutElement> Layout<W> {
         id
     }
 
+    /// The name of a stack made without one, or whose typed name was cleared. Without a name it
+    /// would disappear as soon as it is empty and hidden. Number 1 is left to the first stack.
+    pub(super) fn default_stack_name(&self, renamed: Option<u64>) -> String {
+        let plain = |name: &str| name.replace(' ', "").to_lowercase();
+        let taken: Vec<_> = self
+            .stacks
+            .iter()
+            .enumerate()
+            .filter(|(_, stack)| Some(stack.id) != renamed)
+            .flat_map(|(idx, stack)| {
+                let shown = stack
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| format!("Stack {}", idx + 1));
+                [Some(shown), stack.configured_name.clone()]
+            })
+            .flatten()
+            .map(|name| plain(&name))
+            .collect();
+        (2..)
+            .map(|number| format!("Stack {number}"))
+            .find(|name| !taken.contains(&plain(name)))
+            .unwrap()
+    }
+
+    /// Give a hidden stack as many workspaces as the config declares for a screen, kept while
+    /// empty.
+    pub(super) fn fill_stack_workspaces(&mut self, id: u64) {
+        let count = self.options.declared_workspaces;
+        let Some(stack) = self.stacks.iter_mut().find(|c| c.id == id) else {
+            return;
+        };
+        if count < 2 || stack.workspaces.is_empty() {
+            return;
+        }
+        while stack.workspaces.len() < count {
+            stack.workspaces.push(Workspace::new_no_outputs(
+                self.clock.clone(),
+                self.options.clone(),
+            ));
+        }
+        for workspace in stack.workspaces.iter_mut().take(count) {
+            workspace.set_stack_persistent(true);
+        }
+    }
+
     pub fn create_stack(&mut self, name: Option<String>) -> u64 {
         if !self.options.layout.stacks.enabled {
             return 0;
@@ -191,12 +237,13 @@ impl<W: LayoutElement> Layout<W> {
             self.focus_stack(&WorkspaceReference::Id(id));
             return id;
         }
-        let id = self.new_stack(name.clone(), None, name.is_some());
-        if name.is_some() {
-            if let Some(stack) = self.stacks.iter_mut().find(|c| c.id == id) {
-                stack.user_named = true;
-            }
+        // Every stack made on purpose has a name, so that it is saved and stays while it is empty.
+        let name = name.unwrap_or_else(|| self.default_stack_name(None));
+        let id = self.new_stack(Some(name), None, true);
+        if let Some(stack) = self.stacks.iter_mut().find(|c| c.id == id) {
+            stack.user_named = true;
         }
+        self.fill_stack_workspaces(id);
         self.focus_stack(&WorkspaceReference::Id(id));
         id
     }
