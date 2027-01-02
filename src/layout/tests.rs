@@ -4329,6 +4329,39 @@ proptest! {
 }
 
 #[test]
+fn a_hidden_stack_keeps_no_drag_of_its_row() {
+    let mut options = Options::default();
+    options.layout.stacks.enabled = true;
+    let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
+    Op::AddOutput(1).apply(&mut layout);
+    Op::AddWindow {
+        params: TestWindowParams::new(1),
+    }
+    .apply(&mut layout);
+    layout.create_stack(Some("other".into()));
+    Op::AddWindow {
+        params: TestWindowParams::new(2),
+    }
+    .apply(&mut layout);
+    let drag = Op::ViewOffsetGestureBegin {
+        output_idx: 1,
+        workspace_idx: None,
+        is_touchpad: false,
+    };
+    drag.clone().apply(&mut layout);
+    Op::CycleStack(false).apply(&mut layout);
+    assert!(
+        layout
+            .workspaces()
+            .all(|(_, _, ws)| !ws.scrolling().view_offset().is_gesture()),
+        "the stack that left the screen keeps no drag"
+    );
+    drag.apply(&mut layout);
+    Op::RemoveStack(None).apply(&mut layout);
+    layout.verify_invariants();
+}
+
+#[test]
 fn hover_focus_preserves_view_for_partially_visible_tile() {
     let mut layout = check_ops([
         Op::AddOutput(1),
