@@ -211,6 +211,13 @@ fn home_and_work_keep_their_own_arrangement() {
     assert_eq!(shown(&layout), ["s2", "s1"]);
     Op::RemoveOutput(2).apply(&mut layout);
     Op::AddOutput(3).apply(&mut layout);
+    Op::FocusOutput(3).apply(&mut layout);
+    assert_ne!(
+        shown(&layout)[1],
+        "s1",
+        "the new screen has a stack of its own"
+    );
+    layout.focus_stack(&WorkspaceReference::Name("s2".into()));
     arrange(&mut layout, "s1");
     assert_eq!(shown(&layout), ["s1", "s2"]);
     Op::RemoveOutput(3).apply(&mut layout);
@@ -289,11 +296,16 @@ fn a_deleted_stack_is_left_out_when_the_screens_return() {
     let mut layout = docked(2);
     hidden_stack(&mut layout, "s3", 3);
     Op::RemoveOutput(2).apply(&mut layout);
-    assert!(layout.remove_stack(Some(&WorkspaceReference::Name("s2".into()))));
+    let (_, windows) = layout
+        .delete_stack(Some(&WorkspaceReference::Name("s2".into())))
+        .unwrap();
+    assert_eq!(windows, [2]);
+    layout.remove_window(&2, Transaction::new());
+    layout.refresh(true);
     Op::AddOutput(2).apply(&mut layout);
     finish(&mut layout);
-    assert!(layout.has_window(&2));
     assert_eq!(layout.stacks().len(), 2);
+    assert!(stack_of_window(&layout, 3).is_some());
 }
 
 #[test]

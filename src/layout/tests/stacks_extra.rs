@@ -131,7 +131,7 @@ fn toggling_stacks_restores_original_output_ownership_after_swap() {
 }
 
 #[test]
-fn new_output_reuses_most_recent_hidden_stack_before_creating_one() {
+fn a_further_output_gets_its_own_stack_and_a_replacement_the_most_recent_one() {
     let mut layout = stacks_layout();
     check_ops_on_layout(
         &mut layout,
@@ -155,8 +155,21 @@ fn new_output_reuses_most_recent_hidden_stack_before_creating_one() {
         .clone();
     let count = layout.stacks().len();
     check_ops_on_layout(&mut layout, [Op::AddOutput(4)]);
-    assert_eq!(layout.stacks().len(), count);
-    assert_eq!(layout.stack_for_output(&output(&layout, 4)), Some(created));
+    assert_eq!(layout.stacks().len(), count + 1);
+    assert_ne!(layout.stack_for_output(&output(&layout, 4)), Some(created));
+    layout.focus_stack(&WorkspaceReference::Id(created));
+    layout.refresh(true);
+    check_ops_on_layout(
+        &mut layout,
+        [
+            Op::RemoveOutput(1),
+            Op::RemoveOutput(2),
+            Op::RemoveOutput(3),
+            Op::RemoveOutput(4),
+            Op::AddOutput(5),
+        ],
+    );
+    assert_eq!(layout.stack_for_output(&output(&layout, 5)), Some(created));
     assert_eq!(
         layout
             .stacks
@@ -185,7 +198,7 @@ fn window_focus_updates_hidden_desk_mru_for_later_hotplug() {
     layout.refresh(true);
     assert_eq!(layout.stack_recent_use.last(), Some(&recent));
 
-    check_ops_on_layout(&mut layout, [Op::RemoveOutput(1)]);
+    check_ops_on_layout(&mut layout, [Op::RemoveOutput(1), Op::RemoveOutput(2)]);
     check_ops_on_layout(&mut layout, [Op::AddOutput(3)]);
     assert_eq!(layout.stack_for_output(&output(&layout, 3)), Some(recent));
     assert_eq!(
@@ -197,7 +210,6 @@ fn window_focus_updates_hidden_desk_mru_for_later_hotplug() {
             .original_output,
         None
     );
-    assert_ne!(layout.stack_for_output(&output2), Some(recent));
     layout.verify_invariants();
 }
 

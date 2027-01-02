@@ -48,7 +48,7 @@ A stack belongs to you, not to a screen. That is what makes the same desktop wor
 
 | Keys | Do |
 | --- | --- |
-| `Mod+Shift+Tab` | All stacks. There: arrows turn the row, `Enter` opens, `N` adds, `R` renames, `Delete` removes |
+| `Mod+Shift+Tab` | All stacks. There: arrows turn the row, `Enter` opens, `N` adds, `R` renames, `Delete` deletes after asking |
 | `Mod+Tab` | The workspaces of this stack |
 | `Mod+Ctrl+Tab`, `Mod+Ctrl+Shift+Tab` | Next and previous stack |
 | `Mod+Ctrl+1` to `9` * | Bring that stack to this screen |

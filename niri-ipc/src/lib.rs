@@ -1125,11 +1125,17 @@ pub enum Action {
     },
     /// Toggle (open/close) the Overview zoomed out to all stacks.
     ToggleStacksView {},
-    /// Delete a stack, moving its windows to a neighbouring one.
+    /// Delete a stack and close its windows, after asking in the view of all stacks.
+    ///
+    /// Every screen needs a stack, so it does nothing with as many stacks as screens.
     RemoveStack {
         /// Index, name, or stable ID of the stack to delete; the focused one by default.
         #[cfg_attr(feature = "clap", arg())]
         reference: Option<WorkspaceReferenceArg>,
+        /// Do not ask first. Programs can still ask about unsaved work, which keeps the stack.
+        #[cfg_attr(feature = "clap", arg(short, long))]
+        #[serde(default)]
+        skip_confirmation: bool,
     },
     /// Toggle (open/close) the Overview.
     ToggleOverview {},

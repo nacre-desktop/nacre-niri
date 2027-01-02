@@ -543,7 +543,7 @@ fn a_new_stack_gets_a_name_and_stays_while_it_is_empty() {
     let labels = [home, stack, second].map(|id| layout.stack_label(id));
     assert_eq!(labels, ["Stack 1", "Stack 2", "Work"]);
 
-    assert!(layout.remove_stack(Some(&WorkspaceReference::Id(stack))));
+    delete(&mut layout, stack);
     assert_eq!(name(&layout, stack), None);
     layout.verify_invariants();
 }
@@ -581,7 +581,7 @@ fn a_stack_cannot_take_the_automatic_name_of_another_place() {
     layout.verify_invariants();
 
     // The name shown is the one that finds a stack, also after another one went away.
-    assert!(layout.remove_stack(Some(&WorkspaceReference::Id(second))));
+    delete(&mut layout, second);
     assert_eq!(
         labels(&layout),
         ["Stack 1", "Stack 2", "Stack 3", "Stack 4"]
@@ -764,6 +764,7 @@ fn layout_with_unnamed_desk_during_workspace_switch() -> (Layout<TestWindow>, u6
             Op::CreateStack(Some(3)),
             Op::AddOutput(2),
             Op::FocusOutput(2),
+            Op::FocusStack(3),
             Op::AddWindow {
                 params: TestWindowParams::new(20),
             },
@@ -1586,6 +1587,7 @@ proptest! {
                 Op::CreateStack(Some(3)),
                 Op::AddOutput(2),
                 Op::FocusOutput(2),
+                Op::FocusStack(3),
                 Op::AddWindow {
                     params: TestWindowParams::new(20),
                 },
@@ -1940,8 +1942,21 @@ fn the_plain_overview_keeps_its_zoom_and_can_zoom_out_to_the_stacks() {
     }
 }
 
+/// Delete a stack whose windows all close when asked.
+fn delete(layout: &mut Layout<TestWindow>, stack: u64) -> Vec<usize> {
+    let (_, windows) = layout
+        .delete_stack(Some(&WorkspaceReference::Id(stack)))
+        .unwrap();
+    for window in &windows {
+        layout.remove_window(window, Transaction::new());
+    }
+    layout.refresh(true);
+    layout.verify_invariants();
+    windows
+}
+
 #[test]
-fn removing_a_stack_moves_its_windows_to_the_previous_one() {
+fn deleting_a_stack_closes_its_windows_and_leaves_the_others_alone() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     let first = shown(&layout, "output1");
@@ -1949,31 +1964,212 @@ fn removing_a_stack_moves_its_windows_to_the_previous_one() {
     let second = layout.create_stack(Some("second".into()));
     add_window(&mut layout, 2);
     add_window(&mut layout, 3);
+    let workspaces = |layout: &Layout<TestWindow>, id| -> Vec<_> {
+        layout.stack_workspaces(id).map(|ws| ws.id()).collect()
+    };
+    let before = workspaces(&layout, first);
 
-    assert!(layout.remove_stack(None));
+    let (name, mut windows) = layout.delete_stack(None).unwrap();
+    windows.sort_unstable();
+    assert_eq!((name.as_str(), windows), ("second", vec![2, 3]));
+    layout.remove_window(&2, Transaction::new());
+    layout.refresh(true);
+    assert_eq!(shown(&layout, "output1"), second, "one window still asks");
+    layout.remove_window(&3, Transaction::new());
+    layout.refresh(true);
     layout.verify_invariants();
     assert_eq!(shown(&layout, "output1"), first);
     assert!(!layout.stacks().iter().any(|c| c.id == second));
-    let mut windows: Vec<_> = layout.windows().map(|(_, w)| *w.id()).collect();
-    windows.sort_unstable();
-    assert_eq!(windows, [1, 2, 3], "no window is lost");
-    let holding = layout
-        .stack_workspaces(first)
-        .filter(|ws| ws.has_windows())
-        .count();
-    assert_eq!(holding, 2, "workspaces are kept apart");
-    assert!(!layout.remove_stack(None), "the last stack stays");
+    assert_eq!(workspaces(&layout, first), before, "nothing moves here");
+    assert!(layout.delete_stack(None).is_none(), "the last stack stays");
 
-    // A hidden one is deleted without changing what is shown.
+    // A hidden one is deleted without changing what is shown, also the only hidden one.
     let third = layout.create_stack(Some("third".into()));
     add_window(&mut layout, 4);
     layout.focus_stack(&WorkspaceReference::Id(first));
-    layout.create_stack(Some("fourth".into()));
-    let current = shown(&layout, "output1");
-    assert!(layout.remove_stack(Some(&WorkspaceReference::Id(third))));
+    assert_eq!(delete(&mut layout, third), [4]);
+    assert_eq!(shown(&layout, "output1"), first);
+    assert_eq!(layout.stacks().len(), 1);
+    assert_eq!(layout.windows().count(), 1);
+}
+
+#[test]
+fn a_stack_whose_program_stays_open_is_kept() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let stack = layout.create_stack(Some("writing".into()));
+    add_window(&mut layout, 1);
+    assert!(layout.delete_stack(None).is_some());
+    settle(&mut layout, 59);
+    layout.refresh(true);
+    assert_eq!(shown(&layout, "output1"), stack);
+    // The program was told not to close. Closing it much later is no longer part of deleting.
+    settle(&mut layout, 62);
+    layout.refresh(true);
+    layout.remove_window(&1, Transaction::new());
+    layout.refresh(true);
     layout.verify_invariants();
-    assert_eq!(shown(&layout, "output1"), current);
-    assert_eq!(layout.windows().count(), 4);
+    assert_eq!(shown(&layout, "output1"), stack);
+}
+
+#[test]
+fn every_screen_keeps_a_stack() {
+    let mut layout = enabled_layout();
+    for screens in 1..=3 {
+        Op::AddOutput(screens).apply(&mut layout);
+        assert_eq!(layout.stacks().len(), screens);
+        for stack in layout.stacks() {
+            assert!(layout
+                .delete_stack(Some(&WorkspaceReference::Id(stack.id)))
+                .is_none());
+            assert!(!layout.ask_to_delete_stack(Some(&WorkspaceReference::Id(stack.id))));
+        }
+        assert!(!layout.stacks_view_is_open());
+    }
+    // With one more, any of them can go, and the hidden one takes its place.
+    let shown_before = shown(&layout, "output2");
+    let extra = layout.create_stack(Some("extra".into()));
+    Op::FocusOutput(1).apply(&mut layout);
+    delete(&mut layout, shown_before);
+    assert_eq!(layout.stacks().len(), 3);
+    assert!(layout.stacks().iter().any(|c| c.id == extra));
+    assert!(layout.stacks().iter().all(|c| c.output.is_some()));
+    // At the laptop alone they can go again.
+    Op::RemoveOutput(2).apply(&mut layout);
+    Op::RemoveOutput(3).apply(&mut layout);
+    layout.create_stack(Some("second".into()));
+    let hidden = layout
+        .stacks()
+        .iter()
+        .find(|c| c.output.is_none())
+        .unwrap()
+        .id;
+    delete(&mut layout, hidden);
+    while layout.stacks().len() > 1 {
+        let id = layout.stacks()[0].id;
+        delete(&mut layout, id);
+    }
+    assert!(layout.delete_stack(None).is_none());
+}
+
+#[test]
+fn a_screen_beside_others_gets_a_stack_of_its_own() {
+    let config = Config::parse_mem(
+        "workspace \"a\"\nworkspace \"b\"\nworkspace \"c\"\nlayout { stacks { on; }; }",
+    )
+    .unwrap();
+    let mut layout = Layout::new(Clock::with_time(Duration::ZERO), &config);
+    Op::AddOutput(1).apply(&mut layout);
+    let laptop = shown(&layout, "output1");
+    add_window(&mut layout, 1);
+    let private = layout.create_stack(Some("Private".into()));
+    add_window(&mut layout, 2);
+    layout.focus_stack(&WorkspaceReference::Id(laptop));
+    settle(&mut layout, 5);
+
+    Op::AddOutput(2).apply(&mut layout);
+    layout.update_config(&config);
+    layout.refresh(true);
+    layout.verify_invariants();
+    let projector = shown(&layout, "output2");
+    assert!(projector != private && projector != laptop);
+    assert_eq!(layout.stacks().len(), 3);
+    assert_eq!(layout.stack_workspaces(projector).count(), 3);
+    assert_eq!(layout.stack_window_count(projector), 0);
+
+    // Unused, it goes with its screen.
+    Op::RemoveOutput(2).apply(&mut layout);
+    layout.verify_invariants();
+    let ids: Vec<_> = layout.stacks().iter().map(|c| c.id).collect();
+    assert_eq!(ids, [laptop, private]);
+
+    // When a screen replaces the only one, it shows what was in use.
+    Op::RemoveOutput(1).apply(&mut layout);
+    Op::AddOutput(3).apply(&mut layout);
+    assert_eq!(shown(&layout, "output3"), laptop);
+    layout.verify_invariants();
+}
+
+#[test]
+fn deleting_the_first_stack_never_adds_workspaces_to_another() {
+    let config = Config::parse_mem(
+        "workspace \"a\"\nworkspace \"b\"\nworkspace \"c\"\nlayout { stacks { on; }; }",
+    )
+    .unwrap();
+    let names = |layout: &Layout<TestWindow>, id| -> Vec<Option<String>> {
+        let workspaces = layout.stack_workspaces(id);
+        workspaces.map(|ws| ws.name().cloned()).collect()
+    };
+    for other_is_shown in [false, true] {
+        let mut layout = Layout::new(Clock::with_time(Duration::ZERO), &config);
+        Op::AddOutput(1).apply(&mut layout);
+        let work = shown(&layout, "output1");
+        add_window(&mut layout, 1);
+        let gaming = layout.create_stack(Some("Gaming".into()));
+        add_window(&mut layout, 2);
+        let of_window = layout.active_workspace().unwrap().id();
+        assert_eq!(names(&layout, gaming), [None, None, None]);
+        if !other_is_shown {
+            layout.focus_stack(&WorkspaceReference::Id(work));
+            settle(&mut layout, 5);
+        }
+
+        assert_eq!(delete(&mut layout, work), [1]);
+        // Nacre reloads the config with every new wallpaper.
+        for ws in &config.workspaces {
+            layout.ensure_named_workspace(ws);
+        }
+        layout.update_config(&config);
+        layout.refresh(true);
+        layout.verify_invariants();
+        assert_eq!(shown(&layout, "output1"), gaming);
+        let declared = ["a", "b", "c"].map(|name| Some(name.to_owned()));
+        assert_eq!(names(&layout, gaming)[..3], declared);
+        assert!(
+            names(&layout, gaming).len() <= 4,
+            "at most the one below the last"
+        );
+        assert_eq!(
+            layout.stack_workspaces(gaming).next().unwrap().id(),
+            of_window
+        );
+    }
+}
+
+#[test]
+fn the_question_before_deleting_a_stack() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    assert!(!layout.ask_to_delete_stack(None), "the only stack stays");
+    let work = layout.create_stack(Some("Work".into()));
+    layout.create_stack(Some("Play".into()));
+    layout.focus_stack(&WorkspaceReference::Id(work));
+    settle(&mut layout, 5);
+    let question = |layout: &Layout<TestWindow>| layout.delete_question();
+
+    assert!(layout.ask_to_delete_stack(None));
+    assert!(layout.stacks_view_is_open(), "it is asked in the view");
+    assert_eq!(layout.stack_to_delete(), Some(work));
+    assert_eq!(question(&layout).as_deref(), Some("Delete Work?"));
+    add_window(&mut layout, 1);
+    let one = "Delete Work and close its window?";
+    assert_eq!(question(&layout).as_deref(), Some(one));
+    add_window(&mut layout, 2);
+    let two = "Delete Work and close its 2 windows?";
+    assert_eq!(question(&layout).as_deref(), Some(two));
+    assert_eq!(layout.windows().count(), 2, "asking closes nothing");
+
+    layout.keep_stack();
+    assert_eq!(layout.stack_to_delete(), None);
+    // Turning to another stack, or leaving the view, is an answer too.
+    layout.ask_to_delete_stack(None);
+    layout.focus_stack_next();
+    assert_eq!(layout.stack_to_delete(), None);
+    layout.ask_to_delete_stack(None);
+    layout.close_overview();
+    assert_eq!(layout.stack_to_delete(), None);
+    assert_eq!(layout.stacks().len(), 3);
+    layout.verify_invariants();
 }
 
 #[test]
