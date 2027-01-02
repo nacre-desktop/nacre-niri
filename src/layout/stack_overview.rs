@@ -28,7 +28,7 @@ use crate::niri_render_elements;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::shadow::ShadowRenderElement;
-use crate::render_helpers::solid_color::SolidColorRenderElement;
+use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::{render_to_texture, RenderCtx, RenderTarget};
@@ -39,6 +39,8 @@ const SCRATCHPAD_COLUMN_ID: u64 = u64::MAX;
 #[derive(Debug, Default)]
 pub(super) struct Overview {
     labels: RefCell<HashMap<(u64, String, u64), TextureBuffer<GlesTexture>>>,
+    /// The four sides of the line around each workspace in the view of all stacks.
+    outlines: RefCell<HashMap<(Output, WorkspaceId), [SolidColorBuffer; 4]>>,
     preview_geometry: RefCell<HashMap<Vec<u64>, Vec<PreviewGeometry>>>,
     prepared_revisions: RefCell<HashMap<WorkspaceId, u64>>,
     textures: RefCell<Vec<PreviewTexture>>,
@@ -96,6 +98,7 @@ niri_render_elements! {
         Label = PrimaryGpuTextureRenderElement,
         CachedPreview = CropRenderElement<RelocateRenderElement<RescaleRenderElement<PrimaryGpuTextureRenderElement>>>,
         InsertHint = CropRenderElement<InsertHintRenderElement>,
+        Outline = SolidColorRenderElement,
     }
 }
 
@@ -1579,6 +1582,41 @@ impl<W: LayoutElement> Layout<W> {
             .hits
             .borrow_mut()
             .insert(output.clone(), hits);
+        if stacks_view {
+            let on_screen = |area: &Rectangle<f64, Logical>| {
+                area.overlaps(Rectangle::from_size(output_size(output)))
+            };
+            let color = |[r, g, b]: Rgb, a: f32| {
+                Color32F::from([r as f32 * a, g as f32 * a, b as f32 * a, a])
+            };
+            let mut drawn = HashSet::new();
+            let mut outline = |workspace: &Workspace<W>, loc, zoom: f64, color| {
+                // The size it is drawn at; the space kept for it is rounded up.
+                let area = Rectangle::new(loc, workspace.view_size().upscale(zoom));
+                if on_screen(&area) {
+                    drawn.insert(workspace.id());
+                    self.stack_overview
+                        .outline(output, workspace.id(), area, color, alpha, push);
+                }
+            };
+            // The accent for the shown stack, strongest around the workspace it would open.
+            if let Some(monitor) = self.monitor_for_output(output) {
+                let current = monitor.active_workspace_ref().id();
+                let zoom = monitor.overview_zoom();
+                for (workspace, area) in monitor.workspaces_with_render_geo() {
+                    let strength = if workspace.id() == current { 1. } else { 0.5 };
+                    outline(workspace, area.loc, zoom, color(colors.accent, strength));
+                }
+            }
+            for preview in &previews {
+                let faint = color(colors.light, 0.3);
+                outline(preview.workspace, preview.geometry.loc, preview.zoom, faint);
+            }
+            self.stack_overview
+                .outlines
+                .borrow_mut()
+                .retain(|(other, id), _| other != output || drawn.contains(id));
+        }
         // The stack currently shown on this output uses the monitor's normal render path so
         // its windows, workspace layers, shadows, hover behavior, and animation share one
         // transform. The previews are the side columns only.
@@ -2071,12 +2109,50 @@ impl Overview {
         self.prepared_revisions
             .borrow_mut()
             .retain(|id, _| workspaces.contains(id));
+        self.outlines
+            .borrow_mut()
+            .retain(|(output, _), _| outputs.contains(output));
         self.textures.borrow_mut().retain(|entry| {
             workspaces.contains(&entry.key.workspace) && outputs.contains(&entry.key.output)
         });
         self.active_prewarm
             .borrow_mut()
             .retain(|output, _| outputs.contains(output));
+    }
+
+    /// A thin line just outside `area`, which sets a workspace apart from a backdrop that shows the
+    /// same wallpaper.
+    fn outline<R: NiriRenderer>(
+        &self,
+        output: &Output,
+        workspace: WorkspaceId,
+        area: Rectangle<f64, Logical>,
+        color: Color32F,
+        alpha: f32,
+        push: &mut dyn FnMut(StackOverviewRenderElement<R>),
+    ) {
+        let scale = output.current_scale().fractional_scale();
+        let line = (1.5 * scale).round().max(1.) / scale;
+        let area = area
+            .to_physical_precise_round::<f64, i32>(scale)
+            .to_f64()
+            .to_logical(scale);
+        let (Point { x, y, .. }, Size { w, h, .. }) = (area.loc, area.size);
+        let sides = [
+            (x - line, y - line, w + 2. * line, line),
+            (x - line, y + h, w + 2. * line, line),
+            (x - line, y, line, h),
+            (x + w, y, line, h),
+        ];
+        let mut outlines = self.outlines.borrow_mut();
+        let buffers = outlines.entry((output.clone(), workspace)).or_default();
+        for (buffer, (x, y, w, h)) in buffers.iter_mut().zip(sides) {
+            buffer.update((w, h), color);
+            push(
+                SolidColorRenderElement::from_buffer(buffer, (x, y), alpha, Kind::Unspecified)
+                    .into(),
+            );
+        }
     }
 
     /// A line of text on a rounded background, centered on `center`.
