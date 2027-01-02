@@ -496,7 +496,7 @@ fn unmap_cancels_active_motion_and_controller_can_be_reused_after_remap() {
     );
     motion_proxy.set_reveal_content_clip(0., 0., 100., 100., 30., 40., 40., 30.);
     motion_proxy.set_reveal_mode(RevealMode::Visible);
-    let terminal_bytes = vec![17, 29, 43, 255].repeat(100 * 100);
+    let terminal_bytes = [17, 29, 43, 255].repeat(100 * 100);
     let terminal_buffer = f
         .client(id)
         .create_rgba_shm_buffer(100, 100, &terminal_bytes);
@@ -622,7 +622,7 @@ fn unmap_cancels_active_motion_and_controller_can_be_reused_after_remap() {
     f.client(id).layer(&client_surface).commit();
     f.double_roundtrip(id);
     assert!(!runtime.lock().unwrap().terminal_ready);
-    let replacement_bytes = vec![53, 41, 31, 255].repeat(100 * 100);
+    let replacement_bytes = [53, 41, 31, 255].repeat(100 * 100);
     let replacement = f
         .client(id)
         .create_rgba_shm_buffer(100, 100, &replacement_bytes);
@@ -638,7 +638,7 @@ fn unmap_cancels_active_motion_and_controller_can_be_reused_after_remap() {
 
     // A stale animation serial cannot install its terminal buffer. The pending
     // buffer is released at commit and the newer snapshot remains installed.
-    let stale_bytes = vec![71, 73, 79, 255].repeat(100 * 100);
+    let stale_bytes = [71, 73, 79, 255].repeat(100 * 100);
     let stale_buffer = f.client(id).create_rgba_shm_buffer(100, 100, &stale_bytes);
     motion_proxy.animate(20, 100, 1);
     motion_proxy.set_reveal_terminal_buffer(Some(&stale_buffer), 100., 100.);

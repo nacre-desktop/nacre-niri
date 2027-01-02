@@ -1369,7 +1369,7 @@ fn operation_generator_does_not_duplicate_detached_window_ids() {
             Op::RemoveOutput(1),
             Op::AddNamedWorkspace {
                 ws_name: 1,
-                output_name: None,
+                output_names: vec![],
                 layout_config: None,
             },
             Op::AddWindowToNamedWorkspace {

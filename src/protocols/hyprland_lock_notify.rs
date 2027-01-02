@@ -2,11 +2,13 @@ use smithay::reexports::wayland_server::backend::ClientId;
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
+use smithay::wayland::{Dispatch2, GlobalDispatch2};
 
 use super::raw::hyprland_lock_notify::v1::server::hyprland_lock_notification_v1::HyprlandLockNotificationV1;
 use super::raw::hyprland_lock_notify::v1::server::hyprland_lock_notifier_v1::{
     self, HyprlandLockNotifierV1,
 };
+use super::EmptyData;
 
 const VERSION: u32 = 1;
 
@@ -27,8 +29,8 @@ impl HyprlandLockNotifyState {
     pub fn new<D, F>(display: &DisplayHandle, filter: F) -> Self
     where
         D: GlobalDispatch<HyprlandLockNotifierV1, HyprlandLockNotifyGlobalData>,
-        D: Dispatch<HyprlandLockNotifierV1, ()>,
-        D: Dispatch<HyprlandLockNotificationV1, ()>,
+        D: Dispatch<HyprlandLockNotifierV1, EmptyData>,
+        D: Dispatch<HyprlandLockNotificationV1, EmptyData>,
         D: HyprlandLockNotifyHandler + 'static,
         F: for<'c> Fn(&'c Client) -> bool + Send + Sync + 'static,
     {
@@ -56,49 +58,46 @@ impl HyprlandLockNotifyState {
     }
 }
 
-impl<D> GlobalDispatch<HyprlandLockNotifierV1, HyprlandLockNotifyGlobalData, D>
-    for HyprlandLockNotifyState
+impl<D> GlobalDispatch2<HyprlandLockNotifierV1, D> for HyprlandLockNotifyGlobalData
 where
-    D: GlobalDispatch<HyprlandLockNotifierV1, HyprlandLockNotifyGlobalData>,
-    D: Dispatch<HyprlandLockNotifierV1, ()>,
-    D: Dispatch<HyprlandLockNotificationV1, ()>,
+    D: Dispatch<HyprlandLockNotifierV1, EmptyData>,
+    D: Dispatch<HyprlandLockNotificationV1, EmptyData>,
     D: HyprlandLockNotifyHandler + 'static,
 {
     fn bind(
+        &self,
         _state: &mut D,
         _handle: &DisplayHandle,
         _client: &Client,
         notifier: New<HyprlandLockNotifierV1>,
-        _global_data: &HyprlandLockNotifyGlobalData,
         data_init: &mut DataInit<'_, D>,
     ) {
-        data_init.init(notifier, ());
+        data_init.init(notifier, EmptyData);
     }
 
-    fn can_view(client: Client, global_data: &HyprlandLockNotifyGlobalData) -> bool {
-        (global_data.filter)(&client)
+    fn can_view(&self, client: &Client) -> bool {
+        (self.filter)(client)
     }
 }
 
-impl<D> Dispatch<HyprlandLockNotifierV1, (), D> for HyprlandLockNotifyState
+impl<D> Dispatch2<HyprlandLockNotifierV1, D> for EmptyData
 where
-    D: Dispatch<HyprlandLockNotifierV1, ()>,
-    D: Dispatch<HyprlandLockNotificationV1, ()>,
+    D: Dispatch<HyprlandLockNotificationV1, EmptyData>,
     D: HyprlandLockNotifyHandler + 'static,
 {
     fn request(
+        &self,
         state: &mut D,
         _client: &Client,
         _resource: &HyprlandLockNotifierV1,
         request: hyprland_lock_notifier_v1::Request,
-        _data: &(),
         _handle: &DisplayHandle,
         data_init: &mut DataInit<'_, D>,
     ) {
         match request {
             hyprland_lock_notifier_v1::Request::Destroy => (),
             hyprland_lock_notifier_v1::Request::GetLockNotification { id } => {
-                let notification = data_init.init(id, ());
+                let notification = data_init.init(id, EmptyData);
                 if state.lock_notify_is_locked() {
                     notification.locked();
                 }
@@ -108,48 +107,25 @@ where
     }
 }
 
-impl<D> Dispatch<HyprlandLockNotificationV1, (), D> for HyprlandLockNotifyState
+impl<D> Dispatch2<HyprlandLockNotificationV1, D> for EmptyData
 where
-    D: Dispatch<HyprlandLockNotificationV1, ()>,
     D: HyprlandLockNotifyHandler + 'static,
 {
     fn request(
+        &self,
         _state: &mut D,
         _client: &Client,
         _resource: &HyprlandLockNotificationV1,
         _request: super::raw::hyprland_lock_notify::v1::server::hyprland_lock_notification_v1::Request,
-        _data: &(),
         _handle: &DisplayHandle,
         _data_init: &mut DataInit<'_, D>,
     ) {
     }
 
-    fn destroyed(
-        state: &mut D,
-        _client: ClientId,
-        resource: &HyprlandLockNotificationV1,
-        _data: &(),
-    ) {
+    fn destroyed(&self, state: &mut D, _client: ClientId, resource: &HyprlandLockNotificationV1) {
         state
             .lock_notify_state()
             .notifications
             .retain(|item| item != resource);
     }
-}
-
-#[macro_export]
-macro_rules! delegate_hyprland_lock_notify {
-    ($(@<$( $lt:tt $( : $clt:tt $(+ $dlt:tt )* )? ),+>)? $ty: ty) => {
-        smithay::reexports::wayland_server::delegate_global_dispatch!($(@< $( $lt $( : $clt $(+ $dlt )* )? ),+ >)? $ty: [
-            $crate::protocols::raw::hyprland_lock_notify::v1::server::hyprland_lock_notifier_v1::HyprlandLockNotifierV1: $crate::protocols::hyprland_lock_notify::HyprlandLockNotifyGlobalData
-        ] => $crate::protocols::hyprland_lock_notify::HyprlandLockNotifyState);
-
-        smithay::reexports::wayland_server::delegate_dispatch!($(@< $( $lt $( : $clt $(+ $dlt )* )? ),+ >)? $ty: [
-            $crate::protocols::raw::hyprland_lock_notify::v1::server::hyprland_lock_notifier_v1::HyprlandLockNotifierV1: ()
-        ] => $crate::protocols::hyprland_lock_notify::HyprlandLockNotifyState);
-
-        smithay::reexports::wayland_server::delegate_dispatch!($(@< $( $lt $( : $clt $(+ $dlt )* )? ),+ >)? $ty: [
-            $crate::protocols::raw::hyprland_lock_notify::v1::server::hyprland_lock_notification_v1::HyprlandLockNotificationV1: ()
-        ] => $crate::protocols::hyprland_lock_notify::HyprlandLockNotifyState);
-    };
 }

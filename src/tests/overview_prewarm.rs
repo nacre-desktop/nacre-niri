@@ -30,7 +30,7 @@ workspace "stack-4" { open-on-output "headless-1"; }
         .add_renderer()
         .unwrap();
     fixture.add_output(1, (1200, 800));
-    fixture.niri().layout.switch_workspace(2);
+    fixture.niri().layout.switch_workspace(2, true);
     fixture.niri_complete_animations();
     fixture
 }
@@ -178,9 +178,9 @@ workspace "stack-4" { open-on-output "headless-1"; }
     let mut fixture = Fixture::with_config(config);
     fixture.add_output(1, (1200, 800));
     let client = fixture.add_client();
-    fixture.niri().layout.switch_workspace(3);
+    fixture.niri().layout.switch_workspace(3, true);
     let surface = create_window(&mut fixture, client, 700, 500);
-    fixture.niri().layout.switch_workspace(2);
+    fixture.niri().layout.switch_workspace(2, true);
     fixture.niri_complete_animations();
 
     // Creating the EGL renderer after mapping the window ensures this surface has never been

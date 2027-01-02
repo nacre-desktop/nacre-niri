@@ -235,29 +235,17 @@ fn overview_wheel_switch_survives_previous_row_hover() {
         fixture.niri().layout.focus_output(&output);
 
         create_window(&mut fixture, client);
-        fixture.niri().layout.switch_workspace_down();
+        fixture.niri().layout.switch_workspace_down(true);
         create_window(&mut fixture, client);
         let middle_window = fixture.niri().layout.focus().unwrap().window.clone();
-        let middle_workspace = fixture
-            .niri()
-            .layout
-            .active_workspace()
-            .unwrap()
-            .id()
-            .clone();
-        fixture.niri().layout.switch_workspace_down();
+        let middle_workspace = fixture.niri().layout.active_workspace().unwrap().id();
+        fixture.niri().layout.switch_workspace_down(true);
         create_window(&mut fixture, client);
         let bottom_window = fixture.niri().layout.focus().unwrap().window.clone();
-        let bottom_workspace = fixture
-            .niri()
-            .layout
-            .active_workspace()
-            .unwrap()
-            .id()
-            .clone();
+        let bottom_workspace = fixture.niri().layout.active_workspace().unwrap().id();
 
         if down {
-            fixture.niri().layout.switch_workspace_up();
+            fixture.niri().layout.switch_workspace_up(true);
             fixture.niri_complete_animations();
         }
         fixture.niri().layout.open_overview();

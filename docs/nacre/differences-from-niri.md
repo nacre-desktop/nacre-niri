@@ -1,8 +1,8 @@
 # Differences from upstream niri
 
-Base: upstream `v26.04` (merge-base 8ed0da44, 2026-04-25). The `nacre` branch
+Base: upstream `v26.12`. The `nacre` branch
 carries the fork's commits on top and merges upstream selectively. Workspace
-version `26.4.0`.
+version `26.12.0`.
 
 Everything not listed here behaves as upstream documents in the
 [niri wiki](https://niri-wm.github.io/niri/). Each fork feature has a design
@@ -96,8 +96,8 @@ and `hyprland-lock-notify-v1.xml` (BSD-3-Clause; [NN0031](NN0031-lock-notify.md)
 - Named stacks and their window placement persist in
   `~/.local/state/lamella/stacks.json`
   ([stack-persistence.md](stack-persistence.md)).
-- The 1 Hz fallback frame-callback timer runs only after commits and stops once
-  idle, so the compositor has no periodic wakeup with nothing changing
+- The 1 Hz timer behind `offscreen-fps` runs only after commits or while a window
+  has that rule, and stops once idle, so the compositor has no periodic wakeup with nothing changing
   ([NN0043](NN0043-idle-frame-timer.md)).
 
 ## Names
@@ -120,6 +120,6 @@ It refuses to start if a graphical session is already running.
 ## Tracking upstream
 
 The `nacre` branch merges upstream; it does not rebase. The last merged
-upstream tag is `v26.04`. The fork's CI mirrors upstream's (`cargo test --all
+upstream tag is `v26.12`. The fork's CI mirrors upstream's (`cargo test --all
 --exclude niri-visual-tests`, `validate` on the default config, feature-flag
 checks) on Ubuntu.

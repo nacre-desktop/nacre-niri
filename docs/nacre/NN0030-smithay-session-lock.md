@@ -32,7 +32,8 @@ It fails on `20907e11` with the old pin (11 passed, 1 failed) and passes with th
 backport (12 passed). `cargo test --lib` (447 passed), Clippy and rustfmt pass;
 Smithay's own check and session-lock doc tests pass on the branch.
 
-## Removal
+## Status
 
-Drop the fork pin when Lamella moves to a niri release whose Smithay includes
-these commits (niri `main` already does).
+niri 26.12 moved to Smithay `907cdaa7`, which contains all three commits. Since the merge of
+26.12, Lamella's Smithay branch carries only the change in
+[NN0053](NN0053-opaque-damage.md). The regression test stays.

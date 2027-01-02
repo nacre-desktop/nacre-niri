@@ -118,11 +118,11 @@ fn populated_fixture() -> (Fixture, super::client::ClientId, ZwlrVirtualPointerV
     for idx in 0..8 {
         create_window(&mut fixture, client, 900, 650);
         if idx < 7 {
-            fixture.niri().layout.switch_workspace_down();
+            fixture.niri().layout.switch_workspace_down(true);
         }
     }
     for _ in 0..4 {
-        fixture.niri().layout.switch_workspace_up();
+        fixture.niri().layout.switch_workspace_up(true);
     }
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
@@ -190,13 +190,7 @@ fn measure_scroll(
     // before enqueueing input, as the real compositor does between rendered frames.
     fixture.state.server.dispatch();
     assert!(fixture.niri().bind_cooldown_timers.is_empty());
-    let before_workspace = fixture
-        .niri()
-        .layout
-        .active_workspace()
-        .unwrap()
-        .id()
-        .clone();
+    let before_workspace = fixture.niri().layout.active_workspace().unwrap().id();
     let event_start = Instant::now();
     pointer.axis_discrete(
         start_ms as u32 + 1,
@@ -211,13 +205,7 @@ fn measure_scroll(
     fixture.client(client).connection.flush().unwrap();
     fixture.roundtrip(client);
     let event_ms = event_start.elapsed().as_secs_f64() * 1000.;
-    let after_workspace = fixture
-        .niri()
-        .layout
-        .active_workspace()
-        .unwrap()
-        .id()
-        .clone();
+    let after_workspace = fixture.niri().layout.active_workspace().unwrap().id();
     assert_ne!(
         before_workspace, after_workspace,
         "wheel event must switch to a different workspace"
@@ -297,7 +285,7 @@ fn egl_benchmark_overview_first_vs_second_wheel_scroll() {
         measure_scroll(&mut fixture, client, &pointer, 1000, frame_period, "first");
     // Replay the same camera path and source windows. A second scroll into a different cold row
     // could hide a first-use regression by making the comparison frame slower too.
-    fixture.niri().layout.switch_workspace(3);
+    fixture.niri().layout.switch_workspace(3, true);
     fixture.niri_complete_animations();
     assert_eq!(
         fixture.niri().layout.active_workspace().unwrap().id(),
@@ -329,7 +317,7 @@ fn egl_benchmark_overview_frame_assembly() {
     for idx in 0..8 {
         create_window(&mut fixture, client, 900 + idx * 10, 650 + idx * 5);
         if idx % 2 == 1 && idx < 7 {
-            fixture.niri().layout.switch_workspace_down();
+            fixture.niri().layout.switch_workspace_down(true);
         }
     }
     let output2 = fixture.niri_output(2);
@@ -337,7 +325,7 @@ fn egl_benchmark_overview_frame_assembly() {
     for idx in 0..8 {
         create_window(&mut fixture, client, 1000 + idx * 10, 700 + idx * 5);
         if idx % 2 == 1 && idx < 7 {
-            fixture.niri().layout.switch_workspace_down();
+            fixture.niri().layout.switch_workspace_down(true);
         }
     }
     let output1 = fixture.niri_output(1);

@@ -616,13 +616,18 @@ fn quit_is_refused_while_locked() {
     let owner = f.add_client();
     let quit = niri_config::Action::Quit(false);
 
-    f.niri_state().do_action(quit.clone(), false);
+    f.niri_state().do_action(
+        quit.clone(),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let can_show = f.niri().exit_confirm_dialog.can_show();
     assert_eq!(f.niri().exit_confirm_dialog.is_open(), can_show);
     f.niri().exit_confirm_dialog.hide();
 
     let _lock = lock_request(&mut f, owner);
     assert!(f.niri().is_locked());
-    f.niri_state().do_action(quit, false);
+    f.niri_state()
+        .do_action(quit, false, smithay::backend::input::InputTime::now());
     assert!(!f.niri().exit_confirm_dialog.is_open());
 }

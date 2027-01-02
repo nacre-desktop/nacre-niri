@@ -1,7 +1,7 @@
 # Maintainer: Siverteh <92440237+Siverteh@users.noreply.github.com>
 pkgname=lamella
 # Seed only; pkgver() replaces this with the selected source revision.
-pkgver=26.04
+pkgver=26.12
 pkgrel=1
 pkgdesc='Scrollable-tiling Wayland compositor with stacks of workspaces, based on niri'
 arch=('x86_64')
@@ -30,7 +30,7 @@ options=('!lto')
 
 pkgver() {
   cd "$srcdir/lamella"
-  printf '26.04.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  printf '26.12.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 prepare() {
@@ -46,7 +46,7 @@ build() {
   cd "$srcdir/lamella"
   export CARGO_HOME="$srcdir/cargo-home"
   export CARGO_TARGET_DIR="$srcdir/target"
-  export NIRI_BUILD_VERSION_STRING="26.04 (lamella ${_commit})"
+  export NIRI_BUILD_VERSION_STRING="26.12 (lamella ${_commit})"
   nice -n 10 cargo build --release --locked -j2
 }
 

@@ -238,9 +238,8 @@ fn native_content_ids(
 ) -> Vec<smithay::backend::renderer::element::Id> {
     elements
         .iter()
-        .filter_map(|element| {
-            matches!(element, OutputRenderElements::Monitor(_)).then(|| element.id().clone())
-        })
+        .filter(|&element| matches!(element, OutputRenderElements::Monitor(_)))
+        .map(|element| element.id().clone())
         .collect()
 }
 
@@ -276,7 +275,7 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
     create_window(&mut fixture, client, 800, 600);
     create_window(&mut fixture, client, 800, 600);
     create_window(&mut fixture, client, 800, 600);
-    fixture.niri().layout.switch_workspace_down();
+    fixture.niri().layout.switch_workspace_down(true);
     create_window(&mut fixture, client, 900, 700);
     let output2 = fixture.niri_output(2);
     fixture.niri().layout.focus_output(&output2);
@@ -519,9 +518,9 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
         let new_bounds = cached_preview_bounds(&elements, scale);
         let (damage, _) = damage_trackers[idx].damage_output(1, &elements).unwrap();
         let damage = damage.expect("stack move should damage the output");
-        assert!(damage_covers_preview(&damage, &old_preview_bounds[idx]));
+        assert!(damage_covers_preview(damage, &old_preview_bounds[idx]));
         assert!(!new_bounds.is_empty());
-        assert!(damage_covers_preview(&damage, &new_bounds));
+        assert!(damage_covers_preview(damage, &new_bounds));
     }
 }
 
@@ -901,7 +900,7 @@ fn geometry_fixture(stacks: bool, with_side_columns: bool) -> Fixture {
     fixture.niri().layout.focus_output(&output1);
     let shown1 = fixture.niri().layout.stack_for_output(&output1);
     create_window(&mut fixture, client, 800, 600);
-    fixture.niri().layout.switch_workspace_down();
+    fixture.niri().layout.switch_workspace_down(true);
     create_window(&mut fixture, client, 800, 600);
     let output2 = fixture.niri_output(2);
     fixture.niri().layout.focus_output(&output2);
@@ -999,7 +998,7 @@ fn egl_stacks_view_draws_every_stack() {
         .layout
         .focus_stack(&niri_config::WorkspaceReference::Id(first));
     // Give the first stack a second workspace, shown, so that a name also has to clear a row above.
-    fixture.niri().layout.switch_workspace_down();
+    fixture.niri().layout.switch_workspace_down(true);
     colored_window(&mut fixture, client, 800, colors[0]);
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
@@ -1037,7 +1036,9 @@ fn egl_stacks_view_draws_every_stack() {
         for color in colors {
             let want = color.map(|c| if c == half { 127_i32 } else { 255 });
             let drawn = pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|p| (0..3).all(|i| (i32::from(p[i]) - want[i]).abs() < 6))
                 .count();
             assert!(drawn > 2_000, "{name}: {want:?} covers {drawn} pixels");

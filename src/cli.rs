@@ -1,4 +1,3 @@
-use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -31,7 +30,7 @@ pub struct Cli {
     pub session: bool,
     /// Command to run upon compositor startup.
     #[arg(last = true)]
-    pub command: Vec<OsString>,
+    pub command: Vec<String>,
 
     #[command(subcommand)]
     pub subcommand: Option<Sub>,
@@ -46,6 +45,9 @@ pub enum Sub {
         /// Format output as JSON.
         #[arg(short, long)]
         json: bool,
+        /// Print the IPC request as JSON instead of sending it.
+        #[arg(long)]
+        print_request: bool,
     },
     /// Validate the config file.
     Validate {
@@ -122,6 +124,8 @@ pub enum Msg {
     OverviewState,
     /// List screencasts.
     Casts,
+    /// Send a raw JSON request to the compositor, reading from stdin.
+    RawRequest,
 }
 
 #[derive(Clone, Debug, clap::ValueEnum)]
@@ -156,10 +160,21 @@ mod stack_cli_tests {
 
     use super::{Cli, Msg, Sub};
 
+    /// Unoptimized clap code needs more stack than test threads have, though not more than the
+    /// main thread has.
+    fn try_parse_from<const N: usize>(args: [&'static str; N]) -> Result<Cli, clap::Error> {
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || Cli::try_parse_from(args))
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
     #[test]
     fn stacks_msg_and_actions_parse() {
         assert!(matches!(
-            Cli::try_parse_from(["niri", "msg", "stacks"])
+            try_parse_from(["niri", "msg", "stacks"])
                 .unwrap()
                 .subcommand,
             Some(Sub::Msg {
@@ -175,7 +190,7 @@ mod stack_cli_tests {
                     ..
                 }),
             ..
-        } = Cli::try_parse_from(["niri", "msg", "action", "focus-stack", "2"]).unwrap()
+        } = try_parse_from(["niri", "msg", "action", "focus-stack", "2"]).unwrap()
         else {
             panic!("expected focus-stack action")
         };
@@ -193,7 +208,7 @@ mod stack_cli_tests {
                     ..
                 }),
             ..
-        } = Cli::try_parse_from(["niri", "msg", "action", "focus-stack", "work"]).unwrap()
+        } = try_parse_from(["niri", "msg", "action", "focus-stack", "work"]).unwrap()
         else {
             panic!("expected focus-stack action")
         };
@@ -208,7 +223,7 @@ mod stack_cli_tests {
                     ..
                 }),
             ..
-        } = Cli::try_parse_from(["niri", "msg", "action", "create-stack"]).unwrap()
+        } = try_parse_from(["niri", "msg", "action", "create-stack"]).unwrap()
         else {
             panic!("expected create-stack action")
         };
@@ -224,7 +239,7 @@ mod stack_cli_tests {
                     ..
                 }),
             ..
-        } = Cli::try_parse_from(["niri", "msg", "action", "create-stack", "work"]).unwrap()
+        } = try_parse_from(["niri", "msg", "action", "create-stack", "work"]).unwrap()
         else {
             panic!("expected create-stack action")
         };
@@ -239,7 +254,7 @@ mod stack_cli_tests {
                     ..
                 }),
             ..
-        } = Cli::try_parse_from([
+        } = try_parse_from([
             "niri",
             "msg",
             "action",
@@ -263,7 +278,7 @@ mod stack_cli_tests {
     #[test]
     fn nacre_capabilities_msg_parses() {
         assert!(matches!(
-            Cli::try_parse_from(["niri", "msg", "nacre-capabilities"])
+            try_parse_from(["niri", "msg", "nacre-capabilities"])
                 .unwrap()
                 .subcommand,
             Some(Sub::Msg {

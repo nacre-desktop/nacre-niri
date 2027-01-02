@@ -1267,11 +1267,13 @@ impl Niri {
             }
             EdgeAction::Spawn(command) => {
                 let (token, gate) = self.prepare_spawn_launch();
-                crate::utils::spawning::spawn_with_launch(command, token, gate);
+                self.event_loop
+                    .insert_idle(move |state| state.spawner.spawn(command, token, gate));
             }
             EdgeAction::SpawnSh(command) => {
                 let (token, gate) = self.prepare_spawn_launch();
-                crate::utils::spawning::spawn_sh_with_launch(command, token, gate);
+                self.event_loop
+                    .insert_idle(move |state| state.spawner.spawn_sh(command, token, gate));
             }
         }
         if let Some(candidate) = self.edge_trigger_candidate.as_mut() {

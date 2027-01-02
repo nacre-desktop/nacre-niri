@@ -50,8 +50,11 @@ fn force_close_targets_one_wayland_client_and_config_can_disable_it() {
     let second_server_client = server_client_id(&mut f, second_id);
     assert_eq!(first_server_client, sibling_server_client);
 
-    f.niri_state()
-        .do_action(Action::ForceCloseWindowById(second_id), false);
+    f.niri_state().do_action(
+        Action::ForceCloseWindowById(second_id),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(f
         .niri()
         .display_handle
@@ -66,8 +69,11 @@ fn force_close_targets_one_wayland_client_and_config_can_disable_it() {
         .is_ok());
 
     f.niri().config.borrow_mut().nacre.force_close = true;
-    f.niri_state()
-        .do_action(Action::ForceCloseWindowById(sibling_id), false);
+    f.niri_state().do_action(
+        Action::ForceCloseWindowById(sibling_id),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let handle = f.niri().display_handle.backend_handle();
     assert!(handle.get_client_data(first_server_client).is_err());
     assert!(handle.get_client_data(second_server_client).is_ok());
@@ -77,12 +83,19 @@ fn force_close_targets_one_wayland_client_and_config_can_disable_it() {
 fn force_close_without_focus_and_managed_xwayland_are_noops() {
     let mut f = Fixture::new();
     f.add_output(1, (1280, 720));
-    f.niri_state().do_action(Action::ForceCloseWindow, false);
+    f.niri_state().do_action(
+        Action::ForceCloseWindow,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 
     let client = f.add_client_with_xwayland_satellite(true);
     let id = add_window(&mut f, client);
-    f.niri_state()
-        .do_action(Action::ForceCloseWindowById(id), false);
+    f.niri_state().do_action(
+        Action::ForceCloseWindowById(id),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.roundtrip(client);
     let server_client = server_client_id(&mut f, id);
     assert!(f

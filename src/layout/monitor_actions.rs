@@ -44,8 +44,8 @@ impl<W: LayoutElement> Layout<W> {
             &mut target.workspaces[target.active_workspace_idx],
         );
         for monitor in [source, target] {
-            monitor.workspaces[monitor.active_workspace_idx].original_output =
-                OutputId::new(monitor.output());
+            monitor.workspaces[monitor.active_workspace_idx].original_outputs =
+                vec![OutputId::new(monitor.output())];
             // The previous selection may now live on the other monitor.
             monitor.previous_workspace_id = None;
             rebind_stack(monitor);
@@ -81,7 +81,7 @@ impl<W: LayoutElement> Layout<W> {
         }
         for monitor in monitors {
             for workspace in &mut monitor.workspaces {
-                workspace.original_output = OutputId::new(&monitor.output);
+                workspace.original_outputs = vec![OutputId::new(&monitor.output)];
             }
             rebind_stack(monitor);
         }

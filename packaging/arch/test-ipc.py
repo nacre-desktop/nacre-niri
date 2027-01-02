@@ -124,7 +124,7 @@ def main():
     match = re.search(r"lamella ([0-9a-f]{40})", version)
     if not match:
         raise AssertionError(f"fork identity with full revision missing from version: {version}")
-    expected_version = f"26.04 (lamella {match.group(1)})"
+    expected_version = f"26.12 (lamella {match.group(1)})"
 
     fork_reply = request(fork, ["version"], "Version", {"Version": expected_version})
     if fork_reply["compositor"] != expected_version or fork_reply["cli"] != expected_version:

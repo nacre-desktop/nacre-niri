@@ -685,7 +685,7 @@ fn reveal_tiny_skia_raster_matches_nacre_cpu_on_transparent_atlas_pixels() {
             )
             .unwrap();
             let (atlas, atlas_width, atlas_height) =
-                png_rgba(&root.join(&plan["atlas"]["filename"].as_str().unwrap()));
+                png_rgba(&root.join(plan["atlas"]["filename"].as_str().unwrap()));
             let scale = number(&plan["atlas"]["scale"]);
             let logical_width = atlas_width as f32 / scale;
             let logical_height = atlas_height as f32 / scale;
@@ -1947,7 +1947,7 @@ fn reset_is_commit_staged_clears_atlas_and_reuses_controller_for_new_content() {
     let mut last_acked_configure = None;
     {
         let layer = f.client(client_id).layer(&surface);
-        ack_new_layer_configure(&layer, &mut last_acked_configure);
+        ack_new_layer_configure(layer, &mut last_acked_configure);
         layer.surface.attach(Some(&red_buffer), 0, 0);
         layer.set_size(96, 72);
         layer.commit();
@@ -2082,7 +2082,7 @@ fn reset_is_commit_staged_clears_atlas_and_reuses_controller_for_new_content() {
     };
     {
         let layer = f.client(client_id).layer(&surface);
-        ack_new_layer_configure(&layer, &mut last_acked_configure);
+        ack_new_layer_configure(layer, &mut last_acked_configure);
         layer.surface.attach(Some(&green_buffer), 0, 0);
         layer.set_size(96, 72);
     }
@@ -2214,7 +2214,7 @@ fn reset_is_commit_staged_clears_atlas_and_reuses_controller_for_new_content() {
     motion_proxy.animate(40, 100, 0);
     {
         let layer = f.client(client_id).layer(&surface);
-        ack_new_layer_configure(&layer, &mut last_acked_configure);
+        ack_new_layer_configure(layer, &mut last_acked_configure);
         layer.commit();
     }
     f.double_roundtrip(client_id);
@@ -2230,7 +2230,7 @@ fn reset_is_commit_staged_clears_atlas_and_reuses_controller_for_new_content() {
     motion_proxy.animate(41, 100, 1);
     {
         let layer = f.client(client_id).layer(&surface);
-        ack_new_layer_configure(&layer, &mut last_acked_configure);
+        ack_new_layer_configure(layer, &mut last_acked_configure);
         layer.commit();
     }
     f.double_roundtrip(client_id);

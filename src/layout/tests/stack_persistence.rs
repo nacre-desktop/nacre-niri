@@ -185,7 +185,7 @@ fn restored_config_workspace_is_removed_from_pending_output_placement() {
     config.layout.stacks.names = vec!["primary".into(), "hidden".into()];
     config.workspaces.push(niri_config::Workspace {
         name: niri_config::workspace::WorkspaceName("CODE".into()),
-        open_on_output: Some("output1".into()),
+        open_on_output: vec!["output1".into()],
         layout: None,
     });
     let mut layout = Layout::new(Clock::with_time(Duration::ZERO), &config);

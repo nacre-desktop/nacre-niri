@@ -18,6 +18,7 @@ impl<W: LayoutElement> Layout<W> {
                 removed.width,
                 removed.is_full_width,
                 is_floating,
+                None,
             );
             return;
         }
@@ -35,6 +36,7 @@ impl<W: LayoutElement> Layout<W> {
                 removed.width,
                 removed.is_full_width,
                 is_floating,
+                None,
             );
         }
     }
@@ -73,6 +75,7 @@ impl<W: LayoutElement> Layout<W> {
                     removed.width,
                     removed.is_full_width,
                     true,
+                    None,
                 );
             }
         }
@@ -120,6 +123,7 @@ impl<W: LayoutElement> Layout<W> {
                     removed.width,
                     removed.is_full_width,
                     true,
+                    None,
                 );
             }
             monitor.pinned_is_active &= monitor.pinned_workspace.has_windows();
@@ -186,6 +190,7 @@ impl<W: LayoutElement> Layout<W> {
             removed.width,
             removed.is_full_width,
             removed.is_floating,
+            None,
         );
         self.scratchpad.refresh(false, false);
         if update_recency {
@@ -224,6 +229,7 @@ impl<W: LayoutElement> Layout<W> {
                 removed.width,
                 removed.is_full_width,
                 removed.is_floating,
+                None,
             );
             return;
         };
@@ -340,6 +346,7 @@ impl<W: LayoutElement> Layout<W> {
                     removed.width,
                     removed.is_full_width,
                     is_floating,
+                    None,
                 );
             } else {
                 // Detached stacks and the no-output stack have no monitor. In particular,
@@ -355,6 +362,7 @@ impl<W: LayoutElement> Layout<W> {
                     removed.width,
                     removed.is_full_width,
                     is_floating,
+                    None,
                 );
             }
         } else {
@@ -417,6 +425,7 @@ impl<W: LayoutElement> Layout<W> {
                 removed.width,
                 removed.is_full_width,
                 true,
+                None,
             );
             if focused {
                 monitor.pinned_is_active = false;
@@ -511,6 +520,7 @@ impl<W: LayoutElement> Layout<W> {
                     removed.width,
                     removed.is_full_width,
                     true,
+                    None,
                 );
                 monitor.pinned_is_active = was_overlay_focused && focused_id.as_ref() != Some(&id);
             }
