@@ -1561,7 +1561,7 @@ proptest! {
 }
 
 #[test]
-fn stack_rename_persists_empty_named_stack_and_rejects_duplicates() {
+fn stack_rename_persists_empty_named_stack_and_allows_duplicates() {
     let mut options = Options::default();
     options.layout.stacks.enabled = true;
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
@@ -1578,7 +1578,8 @@ fn stack_rename_persists_empty_named_stack_and_rejects_duplicates() {
         Some("research")
     );
     assert!(layout.set_stack_name(&WorkspaceReference::Id(created), Some("work".into())));
-    assert!(!layout.set_stack_name(&WorkspaceReference::Index(1), Some("work".into())));
+    assert!(layout.set_stack_name(&WorkspaceReference::Index(1), Some("work".into())));
+    layout.verify_invariants();
     assert!(layout.set_stack_name(&WorkspaceReference::Id(created), Some("  ".into())));
     assert!(layout.stacks().iter().any(|c| c.id == created));
     layout.verify_invariants();

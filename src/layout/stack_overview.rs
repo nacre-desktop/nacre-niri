@@ -170,6 +170,8 @@ struct StackDrag {
 struct StackRename {
     stack: u64,
     text: String,
+    /// Where typing goes, as a byte index into `text`.
+    caret: usize,
     /// The old name is still selected, so that typing replaces it.
     selected: bool,
 }
@@ -207,6 +209,11 @@ impl StacksHit {
 pub enum StackNameEdit {
     Insert(char),
     Backspace,
+    Delete,
+    Left,
+    Right,
+    Home,
+    End,
     Commit,
     Cancel,
 }
@@ -221,8 +228,8 @@ enum PillStyle {
     Active,
     /// Where the dragged stack will go.
     Target,
-    /// A name being typed.
-    Edit,
+    /// A name being typed, with the caret before this byte.
+    Edit(usize),
     /// A name being typed that the next key replaces.
     EditSelected,
 }
@@ -518,6 +525,7 @@ impl<W: LayoutElement> Layout<W> {
         let rename = StackRename {
             stack: stack.id,
             text: stack.name.clone().unwrap_or_default(),
+            caret: stack.name.as_ref().map_or(0, String::len),
             selected: stack.name.is_some(),
         };
         if self.stacks_view_is_open() {
@@ -531,6 +539,33 @@ impl<W: LayoutElement> Layout<W> {
         if let Some(view) = &mut self.stacks_view {
             view.rename = None;
         }
+    }
+
+    /// Put the caret where the name being typed was pressed. Returns whether it was.
+    pub fn place_stack_name_caret(&mut self, output: &Output, pos: Point<f64, Logical>) -> bool {
+        let Some(rename) = self.stacks_view.as_ref().and_then(|v| v.rename.as_ref()) else {
+            return false;
+        };
+        let area = self
+            .stack_overview
+            .hits
+            .borrow()
+            .get(output)
+            .and_then(|hits| {
+                let (_, area) = hits
+                    .iter()
+                    .find(|(hit, _)| *hit == StacksHit::Name(rename.stack))?;
+                area.contains(pos).then_some(*area)
+            });
+        let Some(area) = area else {
+            return false;
+        };
+        let caret = caret_at(&rename.text, pos.x - area.loc.x - PILL_PADDING);
+        if let Some(rename) = self.stacks_view.as_mut().and_then(|v| v.rename.as_mut()) {
+            rename.caret = caret.unwrap_or(rename.text.len());
+            rename.selected = false;
+        }
+        true
     }
 
     /// Change the name being typed. Returns whether a stack got a new name.
@@ -547,18 +582,49 @@ impl<W: LayoutElement> Layout<W> {
             StackNameEdit::Insert(c) => {
                 if selected {
                     rename.text.clear();
+                    rename.caret = 0;
                 }
                 if rename.text.chars().count() < MAX_TYPED_NAME {
-                    rename.text.push(c);
+                    rename.text.insert(rename.caret, c);
+                    rename.caret += c.len_utf8();
                 }
                 false
             }
+            StackNameEdit::Backspace | StackNameEdit::Delete if selected => {
+                rename.text.clear();
+                rename.caret = 0;
+                false
+            }
             StackNameEdit::Backspace => {
-                if selected {
-                    rename.text.clear();
-                } else {
-                    rename.text.pop();
+                if let Some(c) = rename.text[..rename.caret].chars().next_back() {
+                    rename.caret -= c.len_utf8();
+                    rename.text.remove(rename.caret);
                 }
+                false
+            }
+            StackNameEdit::Delete => {
+                if rename.caret < rename.text.len() {
+                    rename.text.remove(rename.caret);
+                }
+                false
+            }
+            // As in a text field, the arrows first leave a selected name at its ends.
+            StackNameEdit::Left if !selected => {
+                let before = rename.text[..rename.caret].chars().next_back();
+                rename.caret -= before.map_or(0, char::len_utf8);
+                false
+            }
+            StackNameEdit::Right if !selected => {
+                let after = rename.text[rename.caret..].chars().next();
+                rename.caret += after.map_or(0, char::len_utf8);
+                false
+            }
+            StackNameEdit::Left | StackNameEdit::Home => {
+                rename.caret = 0;
+                false
+            }
+            StackNameEdit::Right | StackNameEdit::End => {
+                rename.caret = rename.text.len();
                 false
             }
             StackNameEdit::Cancel => {
@@ -577,7 +643,7 @@ impl<W: LayoutElement> Layout<W> {
                 let name =
                     name.or_else(|| made_on_purpose.then(|| self.default_stack_name(Some(stack))));
                 let unchanged = self.stacks.iter().any(|s| s.id == stack && s.name == name);
-                // A name that another stack has is refused, and can then be changed further.
+                // A name from the config is refused, and can then be changed further.
                 let reference = niri_config::WorkspaceReference::Id(stack);
                 let renamed = !unchanged && self.set_stack_name(&reference, name);
                 if unchanged || renamed {
@@ -1503,7 +1569,7 @@ impl<W: LayoutElement> Layout<W> {
                     Some(rename) if rename.selected => {
                         (rename.text.clone(), PillStyle::EditSelected)
                     }
-                    Some(rename) => (format!("{}|", rename.text), PillStyle::Edit),
+                    Some(rename) => (rename.text.clone(), PillStyle::Edit(rename.caret)),
                     None if target == Some(stack.id) => {
                         (self.stack_label(stack.id), PillStyle::Target)
                     }
@@ -1769,6 +1835,31 @@ impl<W: LayoutElement> Layout<W> {
             }
         });
     }
+}
+
+/// Space beside the text of a pill.
+const PILL_PADDING: f64 = 14.;
+
+fn pill_font(scale: f64, bold: bool) -> pango::FontDescription {
+    let mut font = pango::FontDescription::from_string(LABEL_FONT);
+    font.set_absolute_size(15. * scale * pango::SCALE as f64);
+    if bold {
+        font.set_weight(pango::Weight::Bold);
+    }
+    font
+}
+
+/// The byte in a name being typed that is closest to `x`.
+fn caret_at(text: &str, x: f64) -> Option<usize> {
+    let surface = ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
+    let layout = pangocairo::functions::create_layout(&cairo::Context::new(&surface).ok()?);
+    layout.set_font_description(Some(&pill_font(1., true)));
+    layout.set_single_paragraph_mode(true);
+    layout.set_text(text);
+    let (_, index, trailing) = layout.xy_to_index((x * f64::from(pango::SCALE)) as i32, 0);
+    let index = index as usize;
+    let inside = text.get(index..)?.chars().take(trailing as usize);
+    Some(index + inside.map(char::len_utf8).sum::<usize>())
 }
 
 /// Nacre's font, then the system's.
@@ -2167,7 +2258,7 @@ impl Overview {
         style: PillStyle,
         colors: &PillColors,
     ) -> Option<TextureBuffer<GlesTexture>> {
-        const PADDING: f64 = 14.;
+        const PADDING: f64 = PILL_PADDING;
         const HEIGHT: f64 = 32.;
         let max_text = (((max_width - 2. * PADDING) * scale).floor() as i32).max(1);
         let key = (
@@ -2180,18 +2271,14 @@ impl Overview {
             labels.clear();
         }
         if !labels.contains_key(&key) {
-            let mut font = pango::FontDescription::from_string(LABEL_FONT);
-            font.set_absolute_size(15. * scale * pango::SCALE as f64);
-            if style != PillStyle::Plain {
-                font.set_weight(pango::Weight::Bold);
-            }
+            let font = pill_font(scale, style != PillStyle::Plain);
             let prepare = |cr: &cairo::Context| {
                 let layout = pangocairo::functions::create_layout(cr);
                 layout.set_font_description(Some(&font));
                 layout.set_single_paragraph_mode(true);
                 layout.set_text(text);
                 // The number or key before the gap stands apart from the name.
-                let typing = matches!(style, PillStyle::Edit | PillStyle::EditSelected);
+                let typing = matches!(style, PillStyle::Edit(_) | PillStyle::EditSelected);
                 if let Some(end) = text.find(NUMBER_GAP).filter(|_| !typing) {
                     let attributes = pango::AttrList::new();
                     let mut add = |mut attribute: pango::Attribute| {
@@ -2234,10 +2321,10 @@ impl Overview {
             set_color(background, opacity);
             cr.fill().ok()?;
             let mut color = match style {
-                PillStyle::Plain | PillStyle::Edit => colors.light,
+                PillStyle::Plain | PillStyle::Edit(_) => colors.light,
                 _ => colors.text_on(background),
             };
-            if matches!(style, PillStyle::Edit | PillStyle::EditSelected) {
+            if matches!(style, PillStyle::Edit(_) | PillStyle::EditSelected) {
                 // An outline like a text field's.
                 let line = (2. * scale).round();
                 let radius = (height - line) / 2.;
@@ -2265,7 +2352,19 @@ impl Overview {
                 (PADDING * scale).ceil(),
                 ((height - f64::from(text_h)) / 2.).round(),
             );
-            pangocairo::functions::show_layout(&cr, &prepare(&cr));
+            let layout = prepare(&cr);
+            pangocairo::functions::show_layout(&cr, &layout);
+            if let PillStyle::Edit(caret) = style {
+                let line = (1.5 * scale).round().max(1.);
+                let x = f64::from(layout.index_to_pos(caret as i32).x()) / f64::from(pango::SCALE);
+                let inset = (7. * scale).round();
+                // Always visible, also past a name that is too long to show.
+                let x = (PADDING * scale).ceil() + x.min(f64::from(text_w)) - (line / 2.).floor();
+                cr.rectangle(x.round(), inset, line, height - 2. * inset);
+                set_color(colors.accent_text, 1.);
+                cr.fill().ok()?;
+            }
+            drop(layout);
             drop(cr);
             let size = (surface.width(), surface.height());
             let data = surface.take_data().ok()?;

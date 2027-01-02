@@ -26,7 +26,7 @@ Keys in this view. Those at the bottom of it can be clicked too:
 | Up / Down | Change workspace in the middle stack |
 | Enter, or a click on a workspace | Open it |
 | N | New stack |
-| R, F2, or a click on a name | Rename. Enter keeps the name, Escape the old one; an empty name gives the default one back |
+| R, F2, or a click on a name | Rename. Left, Right, Home, End, Delete and a click move through the name. Enter keeps it, Escape the old one; an empty name gives the default one back |
 | Delete | Remove the middle stack |
 | S | Move every screen's stack one screen on, with two or more screens |
 | Escape | Back to the stack the view was opened from |
