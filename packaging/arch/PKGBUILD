@@ -25,6 +25,7 @@ conflicts=('nacre-niri')
 replaces=('nacre-niri')
 optdepends=('xwayland-satellite: run X11 applications')
 backup=()
+install=lamella.install
 options=('!lto')
 
 pkgver() {
