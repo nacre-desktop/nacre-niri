@@ -540,11 +540,60 @@ fn a_new_stack_gets_a_name_and_stays_while_it_is_empty() {
     assert_eq!(layout.persisted_stack_snapshot().len(), 3);
 
     assert!(rename(&mut layout, second, Some("Work")));
-    let labels = [home, stack, second].map(|id| layout.stack_label(id).replace('\u{2002}', " "));
-    assert_eq!(labels, ["1 Stack", "2 Stack", "3 Work"]);
+    let labels = [home, stack, second].map(|id| layout.stack_label(id));
+    assert_eq!(labels, ["Stack 1", "Stack 2", "Work"]);
 
     assert!(layout.remove_stack(Some(&WorkspaceReference::Id(stack))));
     assert_eq!(name(&layout, stack), None);
+    layout.verify_invariants();
+}
+
+#[test]
+fn a_stack_cannot_take_the_automatic_name_of_another_place() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let labels = |layout: &Layout<TestWindow>| -> Vec<_> {
+        let stacks = layout.stacks();
+        stacks.iter().map(|s| layout.stack_label(s.id)).collect()
+    };
+    let first = shown(&layout, "output1");
+    let second = layout.create_stack(None);
+    layout.create_stack(None);
+    assert_eq!(labels(&layout), ["Stack 1", "Stack 2", "Stack 3"]);
+
+    // The place of a stack that does not exist yet stays free for it, in each way to rename.
+    assert!(layout.set_stack_name(&WorkspaceReference::Id(second), Some("stack4".into())));
+    assert_eq!(labels(&layout), ["Stack 1", "Stack 2", "Stack 3"]);
+    layout.toggle_stacks_view();
+    layout.start_stack_rename(Some(second));
+    for c in "Stack 4".chars() {
+        layout.edit_stack_name(StackNameEdit::Insert(c));
+    }
+    layout.edit_stack_name(StackNameEdit::Commit);
+    layout.cancel_stacks_view();
+    let fourth = layout.create_stack(None);
+    assert_eq!(
+        labels(&layout),
+        ["Stack 1", "Stack 2", "Stack 3", "Stack 4"]
+    );
+    let fifth = layout.create_stack(Some("Stack 2".into()));
+    assert_eq!(layout.stack_label(fifth), "Stack 5");
+    layout.verify_invariants();
+
+    // The name shown is the one that finds a stack, also after another one went away.
+    assert!(layout.remove_stack(Some(&WorkspaceReference::Id(second))));
+    assert_eq!(
+        labels(&layout),
+        ["Stack 1", "Stack 2", "Stack 3", "Stack 4"]
+    );
+    layout.focus_stack(&WorkspaceReference::Id(first));
+    layout.focus_stack(&WorkspaceReference::Name("Stack 3".into()));
+    assert_eq!(shown(&layout, "output1"), fourth);
+
+    // All of them are saved, each under a name of its own.
+    let saved = layout.persisted_stack_snapshot();
+    let names: std::collections::HashSet<_> = saved.iter().map(|stack| &stack.name).collect();
+    assert_eq!(names.len(), saved.len());
     layout.verify_invariants();
 }
 
@@ -657,7 +706,7 @@ fn hiding_last_window_keeps_persistent_slot_with_empty_workspace_above_first() {
 #[test]
 fn restored_persistent_slot_survives_workspace_move_and_scratchpad_hide() {
     let mut options = Options::default();
-    options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
+    options.layout.stacks.names = vec!["desk2".into(), "desk3".into()];
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     check_ops_on_layout(
         &mut layout,
@@ -702,7 +751,7 @@ fn restored_persistent_slot_survives_workspace_move_and_scratchpad_hide() {
 fn layout_with_unnamed_desk_during_workspace_switch() -> (Layout<TestWindow>, u64) {
     let mut options = Options::default();
     options.layout.stacks.enabled = true;
-    options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
+    options.layout.stacks.names = vec!["desk2".into(), "desk3".into()];
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     check_ops_on_layout(
         &mut layout,
@@ -1478,7 +1527,7 @@ fn operation_generator_does_not_duplicate_detached_window_ids() {
 #[test]
 fn naming_workspace_by_id_updates_its_owning_monitor_boundaries() {
     let mut options = Options::default();
-    options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
+    options.layout.stacks.names = vec!["desk2".into(), "desk3".into()];
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     check_ops_on_layout(
         &mut layout,
@@ -1518,7 +1567,7 @@ proptest! {
     #[test]
     fn stack_operations_preserve_invariants(ops in prop::collection::vec(any::<Op>(), 0..100)) {
         let mut options = Options::default();
-        options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
+        options.layout.stacks.names = vec!["desk2".into(), "desk3".into()];
         let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
         // Start with a visible output, a hidden populated stack, and a persistent empty
         // stack. Unplugging the first output detaches both stacks while the second
@@ -1561,7 +1610,7 @@ proptest! {
 }
 
 #[test]
-fn stack_rename_persists_empty_named_stack_and_allows_duplicates() {
+fn stack_rename_persists_empty_named_stack_and_keeps_names_apart() {
     let mut options = Options::default();
     options.layout.stacks.enabled = true;
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
@@ -1578,7 +1627,8 @@ fn stack_rename_persists_empty_named_stack_and_allows_duplicates() {
         Some("research")
     );
     assert!(layout.set_stack_name(&WorkspaceReference::Id(created), Some("work".into())));
-    assert!(layout.set_stack_name(&WorkspaceReference::Index(1), Some("work".into())));
+    assert!(layout.set_stack_name(&WorkspaceReference::Index(1), Some("Work".into())));
+    assert_eq!(layout.stacks()[0].name.as_deref(), Some("Work 2"));
     layout.verify_invariants();
     assert!(layout.set_stack_name(&WorkspaceReference::Id(created), Some("  ".into())));
     assert!(layout.stacks().iter().any(|c| c.id == created));
@@ -1614,7 +1664,8 @@ fn renamed_config_stack_keeps_origin_and_runtime_name_without_duplicates() {
     assert_eq!(layout.create_stack(Some("work".into())), configured);
 
     let another = layout.create_stack(Some("personal".into()));
-    assert!(!layout.set_stack_name(&WorkspaceReference::Id(another), Some("work".into())));
+    assert!(layout.set_stack_name(&WorkspaceReference::Id(another), Some("work".into())));
+    assert_eq!(layout.stack_label(another), "work 2");
 
     config.layout.stacks.names.clear();
     layout.update_config(&config);

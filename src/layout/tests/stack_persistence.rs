@@ -352,7 +352,7 @@ fn add_output(layout: &mut Layout<TestWindow>) {
 }
 
 #[test]
-fn stacks_with_the_same_name_are_saved_and_restored_apart() {
+fn stacks_given_the_same_name_are_told_apart_and_restored() {
     let mut layout: Layout<TestWindow> =
         Layout::with_options(Clock::with_time(Duration::ZERO), Options::default());
     Op::AddOutput(1).apply(&mut layout);
@@ -382,7 +382,7 @@ fn stacks_with_the_same_name_are_saved_and_restored_apart() {
         Layout::with_options(Clock::with_time(Duration::ZERO), Options::default());
     assert!(next.restore_persisted_stacks(&mut state));
     let shown: Vec<_> = next.stacks().into_iter().filter_map(|s| s.name).collect();
-    assert_eq!(shown, ["Work", "Work", "Work"]);
+    assert_eq!(shown, ["Work", "Work 2", "Work 3"]);
     assert_eq!(counts(&next.persisted_stack_snapshot()), counts(&saved));
     // A window route keeps to its own stack.
     for stack in &saved {

@@ -19,6 +19,7 @@ use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
 
 use super::insert_hint_element::{InsertHintElement, InsertHintRenderElement};
 use super::monitor::{InsertPosition, MonitorAddWindowTarget};
+use super::stacks::{automatic_name, is_automatic_name};
 use super::workspace::{Workspace, WorkspaceAddWindowTarget, WorkspaceId, WorkspaceRenderElement};
 use super::{
     ActivateWindow, HitType, InteractiveMoveData, InteractiveMoveState, Layout, LayoutElement,
@@ -235,6 +236,34 @@ enum PillStyle {
     Edit(usize),
     /// A name being typed that the next key replaces.
     EditSelected,
+}
+
+/// Where a stack is among the others: a row of dashes under its name, its own one long. Nacre's bar
+/// draws the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+    index: usize,
+    count: usize,
+}
+
+impl Place {
+    /// As many as there are keys for. With more stacks, those around this one.
+    const MAX: usize = 9;
+    const SHORT: f64 = 5.;
+    const LONG: f64 = 14.;
+    const GAP: f64 = 3.;
+    const HEIGHT: f64 = 3.;
+
+    /// The dashes, and which of them is the long one.
+    fn dashes(self) -> (usize, usize) {
+        let count = self.count.min(Self::MAX);
+        let first = self.index.saturating_sub(count / 2).min(self.count - count);
+        (count, self.index - first)
+    }
+
+    fn width(self) -> f64 {
+        (self.dashes().0 - 1) as f64 * (Self::SHORT + Self::GAP) + Self::LONG
+    }
 }
 
 type Rgb = [f64; 3];
@@ -528,11 +557,12 @@ impl<W: LayoutElement> Layout<W> {
         let Some(stack) = self.stacks.iter().find(|s| Some(s.id) == stack) else {
             return;
         };
+        let text = self.stack_label(stack.id);
         let rename = StackRename {
             stack: stack.id,
-            text: stack.name.clone().unwrap_or_default(),
-            caret: stack.name.as_ref().map_or(0, String::len),
-            selected: stack.name.is_some(),
+            caret: text.len(),
+            selected: true,
+            text,
         };
         if self.stacks_view_is_open() {
             if let Some(view) = &mut self.stacks_view {
@@ -565,7 +595,7 @@ impl<W: LayoutElement> Layout<W> {
         let Some(area) = area else {
             return false;
         };
-        let caret = caret_at(&rename.text, pos.x - area.loc.x - PILL_PADDING);
+        let caret = caret_at(&rename.text, pos.x - area.loc.x, area.size.w);
         if let Some(rename) = self.stacks_view.as_mut().and_then(|v| v.rename.as_mut()) {
             rename.caret = caret.unwrap_or(rename.text.len());
             rename.selected = false;
@@ -638,6 +668,7 @@ impl<W: LayoutElement> Layout<W> {
             }
             StackNameEdit::Commit => {
                 let (stack, name) = (rename.stack, rename.text.trim().to_owned());
+                let unchanged = name == self.stack_label(stack);
                 let name = (!name.is_empty()).then_some(name);
                 let made_on_purpose = self.stacks.iter().any(|s| {
                     s.id == stack
@@ -647,13 +678,9 @@ impl<W: LayoutElement> Layout<W> {
                 });
                 let name =
                     name.or_else(|| made_on_purpose.then(|| self.default_stack_name(Some(stack))));
-                let unchanged = self.stacks.iter().any(|s| s.id == stack && s.name == name);
-                // A name from the config is refused, and can then be changed further.
                 let reference = niri_config::WorkspaceReference::Id(stack);
                 let renamed = !unchanged && self.set_stack_name(&reference, name);
-                if unchanged || renamed {
-                    self.cancel_stack_rename();
-                }
+                self.cancel_stack_rename();
                 renamed
             }
         }
@@ -1553,6 +1580,7 @@ impl<W: LayoutElement> Layout<W> {
                 scale,
                 output_size(output).w - 32.,
                 PillStyle::Active,
+                self.stack_place(drag.stack),
                 &colors,
             ) {
                 push(place_pill(pill, scale, drag.pos, alpha).0.into());
@@ -1575,6 +1603,7 @@ impl<W: LayoutElement> Layout<W> {
                     scale,
                     size.w - 32.,
                     PillStyle::Plain,
+                    None,
                     &colors,
                 ) {
                     buttons.push((*control, pill));
@@ -1626,6 +1655,7 @@ impl<W: LayoutElement> Layout<W> {
                     scale,
                     column.bounds.size.w,
                     style,
+                    self.stack_place(stack.id),
                     &colors,
                 ) {
                     let (elem, area) = place_pill(pill, scale, name_center(column), alpha);
@@ -1634,11 +1664,7 @@ impl<W: LayoutElement> Layout<W> {
                 }
                 continue;
             }
-            let index = self.stacks.iter().position(|c| c.id == stack.id);
-            let name = stack
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("Stack {}", index.unwrap_or(0) + 1));
+            let name = self.stack_label(stack.id);
             let text = if active == Some(stack.id) {
                 format!("● {name}")
             } else {
@@ -1668,6 +1694,7 @@ impl<W: LayoutElement> Layout<W> {
                         scale,
                         column.bounds.size.w,
                         PillStyle::Plain,
+                        None,
                         &PillColors::new(&self.options.layout),
                     )
                     .map(|pill| place_pill(pill, scale, name_center(column), alpha).0)
@@ -1809,17 +1836,23 @@ impl<W: LayoutElement> Layout<W> {
         self.render_stack_drop_hint(ctx.renderer, output, push);
     }
 
-    /// The stack's place in the order, which `focus-stack 2` uses, and its name. A default name has
-    /// a number of its own that the place would repeat or, once stacks were removed, contradict.
+    /// The stack's name, or its place for one without a name of its own.
     pub(super) fn stack_label(&self, id: u64) -> String {
         let Some(index) = self.stacks.iter().position(|stack| stack.id == id) else {
             return String::new();
         };
-        let name = match &self.stacks[index].name {
-            Some(name) if !is_default_stack_name(name) => name,
-            _ => "Stack",
-        };
-        format!("{} {name}", index + 1)
+        let name = self.stacks[index].name.clone();
+        name.filter(|name| !is_automatic_name(name))
+            .unwrap_or_else(|| automatic_name(index))
+    }
+
+    /// The stack's place for the dashes under its name, which say nothing with a single stack.
+    fn stack_place(&self, id: u64) -> Option<Place> {
+        let index = self.stacks.iter().position(|stack| stack.id == id)?;
+        (self.stacks.len() > 1).then_some(Place {
+            index,
+            count: self.stacks.len(),
+        })
     }
 
     fn render_stack_drop_hint<R: NiriRenderer>(
@@ -1904,14 +1937,16 @@ fn pill_font(scale: f64, bold: bool) -> pango::FontDescription {
     font
 }
 
-/// The byte in a name being typed that is closest to `x`.
-fn caret_at(text: &str, x: f64) -> Option<usize> {
+/// The byte in a name being typed that is closest to `x` in a pill of this width.
+fn caret_at(text: &str, x: f64, width: f64) -> Option<usize> {
     let surface = ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
     let layout = pangocairo::functions::create_layout(&cairo::Context::new(&surface).ok()?);
     layout.set_font_description(Some(&pill_font(1., true)));
     layout.set_single_paragraph_mode(true);
     layout.set_text(text);
-    let (_, index, trailing) = layout.xy_to_index((x * f64::from(pango::SCALE)) as i32, 0);
+    let start = ((width - f64::from(layout.pixel_size().0)) / 2.).max(PILL_PADDING);
+    let (_, index, trailing) =
+        layout.xy_to_index(((x - start) * f64::from(pango::SCALE)) as i32, 0);
     let index = index as usize;
     let inside = text.get(index..)?.chars().take(trailing as usize);
     Some(index + inside.map(char::len_utf8).sum::<usize>())
@@ -1922,17 +1957,6 @@ const LABEL_FONT: &str = "Commissioner, IBM Plex Sans, sans 15";
 
 /// Between a key and what it does.
 const KEY_GAP: char = '\u{2002}';
-
-/// "Stack 2", also typed as "stack2".
-pub(super) fn is_default_stack_name(name: &str) -> bool {
-    let number = name
-        .get(..5)
-        .filter(|start| start.eq_ignore_ascii_case("stack"))
-        .map(|_| name[5..].trim_start());
-    number.is_some_and(|number| {
-        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-    })
-}
 
 /// Draw a pill around `center`, and tell which area it covers.
 fn place_pill(
@@ -2312,14 +2336,20 @@ impl Overview {
         scale: f64,
         max_width: f64,
         style: PillStyle,
+        place: Option<Place>,
         colors: &PillColors,
     ) -> Option<TextureBuffer<GlesTexture>> {
         const PADDING: f64 = PILL_PADDING;
-        const HEIGHT: f64 = 32.;
+        // What the dashes and the space above them add, and how far that lifts the text.
+        let (extra, lift) = if place.is_some() { (6., 3.) } else { (0., 0.) };
+        let full_height = 32. + extra;
         let max_text = (((max_width - 2. * PADDING) * scale).floor() as i32).max(1);
         let key = (
             id,
-            format!("{text}\0{max_text}\0{style:?}\0{:?}", colors.accent),
+            format!(
+                "{text}\0{max_text}\0{style:?}\0{place:?}\0{:?}",
+                colors.accent
+            ),
             scale.to_bits(),
         );
         let mut labels = self.labels.borrow_mut();
@@ -2352,8 +2382,11 @@ impl Overview {
             };
             let probe = ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
             let (text_w, text_h) = prepare(&cairo::Context::new(&probe).ok()?).pixel_size();
-            let width = f64::from(text_w) + (2. * PADDING * scale).ceil();
-            let height = (HEIGHT * scale).ceil();
+            let dashes_w = place.map_or(0., |place| (place.width() * scale).ceil());
+            let width = f64::from(text_w).max(dashes_w) + (2. * PADDING * scale).ceil();
+            let height = (full_height * scale).ceil();
+            let text_x = ((width - f64::from(text_w)) / 2.).round();
+            let text_y = ((height - f64::from(text_h)) / 2. - lift * scale).round();
             let surface =
                 ImageSurface::create(cairo::Format::ARgb32, width as i32, height as i32).ok()?;
             let cr = cairo::Context::new(&surface).ok()?;
@@ -2386,33 +2419,62 @@ impl Overview {
                 cr.stroke().ok()?;
             }
             if style == PillStyle::EditSelected {
-                let inset = (6. * scale).round();
                 cr.rectangle(
-                    (PADDING * scale).ceil() - 2.,
-                    inset,
+                    text_x - 2.,
+                    text_y,
                     f64::from(text_w) + 4.,
-                    height - 2. * inset,
+                    f64::from(text_h),
                 );
                 set_color(colors.accent, 1.);
                 cr.fill().ok()?;
                 color = colors.text_on(colors.accent);
             }
             set_color(color, 1.);
-            cr.move_to(
-                (PADDING * scale).ceil(),
-                ((height - f64::from(text_h)) / 2.).round(),
-            );
+            cr.move_to(text_x, text_y);
             let layout = prepare(&cr);
             pangocairo::functions::show_layout(&cr, &layout);
             if let PillStyle::Edit(caret) = style {
                 let line = (1.5 * scale).round().max(1.);
                 let x = f64::from(layout.index_to_pos(caret as i32).x()) / f64::from(pango::SCALE);
-                let inset = (7. * scale).round();
                 // Always visible, also past a name that is too long to show.
-                let x = (PADDING * scale).ceil() + x.min(f64::from(text_w)) - (line / 2.).floor();
-                cr.rectangle(x.round(), inset, line, height - 2. * inset);
+                let x = text_x + x.min(f64::from(text_w)) - (line / 2.).floor();
+                // Clear of the dashes.
+                let inset = (3. * scale).round();
+                let height = f64::from(text_h) - 2. * inset;
+                cr.rectangle(x.round(), text_y + inset, line, height);
                 set_color(colors.accent_text, 1.);
                 cr.fill().ok()?;
+            }
+            if let Some(place) = place {
+                let (light, dark) = match style {
+                    PillStyle::Active | PillStyle::Target => {
+                        (colors.text_on(background), colors.text_on(background))
+                    }
+                    _ => (colors.accent_text, colors.light),
+                };
+                let (count, long) = place.dashes();
+                let dash_h = (Place::HEIGHT * scale).round();
+                let y = height - (8. * scale).round() - dash_h / 2.;
+                let mut x = (width - place.width() * scale) / 2.;
+                cr.set_line_width(dash_h);
+                cr.set_line_cap(cairo::LineCap::Round);
+                for dash in 0..count {
+                    let w = scale
+                        * if dash == long {
+                            Place::LONG
+                        } else {
+                            Place::SHORT
+                        };
+                    cr.move_to(x + dash_h / 2., y);
+                    cr.line_to(x + w - dash_h / 2., y);
+                    x += w + Place::GAP * scale;
+                    if dash == long {
+                        set_color(light, 1.);
+                    } else {
+                        set_color(dark, 0.4);
+                    }
+                    cr.stroke().ok()?;
+                }
             }
             drop(layout);
             drop(cr);

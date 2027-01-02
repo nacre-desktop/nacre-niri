@@ -32,6 +32,31 @@ pub(super) struct Stack<W: LayoutElement> {
     pub restored: bool,
 }
 
+/// What a stack without a name of its own is called: its place, which `focus-stack 2` uses.
+pub(super) fn automatic_name(idx: usize) -> String {
+    format!("Stack {}", idx + 1)
+}
+
+/// "Stack 2", also typed as "stack2" or just "stack". Nobody can give a stack such a name, since it
+/// would contradict the stack's place.
+pub(super) fn is_automatic_name(name: &str) -> bool {
+    let start = name.get(..5);
+    start.is_some_and(|start| start.eq_ignore_ascii_case("stack"))
+        && name[5..]
+            .trim_start()
+            .bytes()
+            .all(|byte| byte.is_ascii_digit())
+}
+
+/// Equal for names that look the same.
+fn name_key(name: &str) -> String {
+    if is_automatic_name(name) {
+        name.replace(char::is_whitespace, "").to_lowercase()
+    } else {
+        name.to_lowercase()
+    }
+}
+
 impl<W: LayoutElement> Stack<W> {
     pub fn new(name: Option<String>, original_output: Option<String>, persistent: bool) -> Self {
         Self {
@@ -59,13 +84,12 @@ impl<W: LayoutElement> Stack<W> {
                 *index != 0 && usize::from(*index) == idx + 1
             }
             niri_config::WorkspaceReference::Name(name) => {
-                self.name
-                    .as_deref()
-                    .is_some_and(|candidate| candidate == name)
-                    || self
-                        .configured_name
-                        .as_deref()
-                        .is_some_and(|candidate| candidate == name)
+                // An automatic name is the one shown, which has the stack's place.
+                let shown = match self.name.as_deref().filter(|own| !is_automatic_name(own)) {
+                    Some(own) => own == name,
+                    None => name_key(name) == name_key(&automatic_name(idx)),
+                };
+                shown || self.configured_name.as_ref() == Some(name)
             }
         }
     }
@@ -176,27 +200,38 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     /// The name of a stack made without one, or whose typed name was cleared. Without a name it
-    /// would disappear as soon as it is empty and hidden. Number 1 is left to the first stack.
+    /// would disappear as soon as it is empty and hidden. It is shown as its place instead, so this
+    /// one only tells stacks apart. Number 1 is left to the first stack.
     pub(super) fn default_stack_name(&self, renamed: Option<u64>) -> String {
-        let plain = |name: &str| name.replace(' ', "").to_lowercase();
-        let taken: Vec<_> = self
-            .stacks
-            .iter()
-            .enumerate()
-            .filter(|(_, stack)| Some(stack.id) != renamed)
-            .flat_map(|(idx, stack)| {
-                let shown = stack
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| format!("Stack {}", idx + 1));
-                [Some(shown), stack.configured_name.clone()]
-            })
-            .flatten()
-            .map(|name| plain(&name))
-            .collect();
         (2..)
             .map(|number| format!("Stack {number}"))
-            .find(|name| !taken.contains(&plain(name)))
+            .find(|name| !self.stack_name_is_taken(name, renamed))
+            .unwrap()
+    }
+
+    fn stack_name_is_taken(&self, name: &str, renamed: Option<u64>) -> bool {
+        let key = name_key(name);
+        let others = self.stacks.iter().enumerate();
+        let mut others = others.filter(|(_, stack)| Some(stack.id) != renamed);
+        others.any(|(idx, stack)| {
+            let automatic = stack.name.is_none().then(|| automatic_name(idx));
+            let names = [&stack.name, &automatic, &stack.configured_name];
+            let taken = names.iter().copied().flatten().any(|n| name_key(n) == key);
+            taken
+        })
+    }
+
+    /// No two stacks have the same name: a second "Work" becomes "Work 2".
+    fn free_stack_name(&self, name: String, renamed: Option<u64>) -> String {
+        if !self.stack_name_is_taken(&name, renamed) {
+            return name;
+        }
+        if is_automatic_name(&name) {
+            return self.default_stack_name(renamed);
+        }
+        (2..)
+            .map(|number| format!("{name} {number}"))
+            .find(|name| !self.stack_name_is_taken(name, renamed))
             .unwrap()
     }
 
@@ -231,6 +266,7 @@ impl<W: LayoutElement> Layout<W> {
         if let Some(existing) = name.as_ref().and_then(|name| {
             self.stacks
                 .iter()
+                .filter(|c| !is_automatic_name(name) || c.configured_name.is_some())
                 .find(|c| c.name.as_ref() == Some(name) || c.configured_name.as_ref() == Some(name))
         }) {
             let id = existing.id;
@@ -238,7 +274,10 @@ impl<W: LayoutElement> Layout<W> {
             return id;
         }
         // Every stack made on purpose has a name, so that it is saved and stays while it is empty.
-        let name = name.unwrap_or_else(|| self.default_stack_name(None));
+        let name = match name {
+            Some(name) => self.free_stack_name(name, None),
+            None => self.default_stack_name(None),
+        };
         let id = self.new_stack(Some(name), None, true);
         if let Some(stack) = self.stacks.iter_mut().find(|c| c.id == id) {
             stack.user_named = true;
@@ -264,15 +303,7 @@ impl<W: LayoutElement> Layout<W> {
         else {
             return false;
         };
-        // Stacks can share a name; only the names declared in the config stay with their stack.
-        if name.as_ref().is_some_and(|name| {
-            self.stacks
-                .iter()
-                .enumerate()
-                .any(|(i, stack)| i != index && stack.configured_name.as_ref() == Some(name))
-        }) {
-            return false;
-        }
+        let name = name.map(|name| self.free_stack_name(name, Some(self.stacks[index].id)));
         let stack = &mut self.stacks[index];
         stack.user_named = name.is_some();
         stack.persistent = stack.user_named

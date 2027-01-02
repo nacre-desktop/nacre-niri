@@ -496,11 +496,12 @@ fn typing_a_name_in_the_stacks_view() {
     assert_eq!(name(&layout).as_deref(), Some("Blåbæ"));
     assert!(!layout.is_renaming_stack());
 
-    // Another stack can have the same name.
+    // A name that another stack has gets a number.
     layout.start_stack_rename(None);
     type_name(&mut layout, "s2");
     assert!(layout.edit_stack_name(StackNameEdit::Commit));
-    assert_eq!(layout.stacks()[0].name, layout.stacks()[1].name);
+    assert_eq!(layout.stacks()[1].name.as_deref(), Some("s2"));
+    assert_eq!(name(&layout).as_deref(), Some("s2 2"));
 
     // Nothing typed removes the name; closing the view forgets what was being typed.
     layout.start_stack_rename(None);
