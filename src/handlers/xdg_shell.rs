@@ -52,8 +52,9 @@ use crate::utils::{
 use crate::window::{InitialConfigureState, ResolvedWindowRules, Unmapped, WindowRef};
 
 /// How long after its first window an app is still starting, so that more windows go to the place
-/// they had before.
-const REMEMBERED_PLACE_TIME: Duration = Duration::from_secs(10);
+/// they had before. Until then its new windows do not change what is remembered, or the first one
+/// would draw the others to itself.
+pub(crate) const REMEMBERED_PLACE_TIME: Duration = Duration::from_secs(10);
 
 impl XdgShellHandler for State {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {

@@ -1,7 +1,7 @@
 pub mod background_effect;
 mod compositor;
 mod layer_shell;
-mod xdg_shell;
+pub(crate) mod xdg_shell;
 
 use std::fs::File;
 use std::io::Write;

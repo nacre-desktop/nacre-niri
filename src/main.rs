@@ -269,7 +269,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_loop
         .run(None, &mut state, |state| state.refresh_and_flush_clients())
         .unwrap();
-    state.niri.persist_stack_state();
+    state.niri.persist_stack_state(true);
     state.niri.finish_stack_state_writer();
 
     Ok(())

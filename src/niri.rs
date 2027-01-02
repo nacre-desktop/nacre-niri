@@ -127,6 +127,7 @@ use crate::dbus::gnome_shell_introspect::{self, IntrospectToNiri, NiriToIntrospe
 #[cfg(feature = "dbus")]
 use crate::dbus::gnome_shell_screenshot::{NiriToScreenshot, ScreenshotToNiri};
 use crate::frame_clock::FrameClock;
+use crate::handlers::xdg_shell::REMEMBERED_PLACE_TIME;
 use crate::handlers::{configure_lock_surface, XDG_ACTIVATION_TOKEN_TIMEOUT};
 use crate::input::pick_color_grab::PickColorGrab;
 use crate::input::scroll_swipe_gesture::ScrollSwipeGesture;
@@ -240,6 +241,8 @@ pub struct Niri {
     stack_state_writer: Option<StackStateWriter>,
     /// One-shot save timer, armed when the persisted inputs change; no periodic wakeup.
     pub(crate) stack_persist_timer: Option<RegistrationToken>,
+    /// Armed while an app is starting, as its windows are remembered only after that.
+    pub(crate) stack_settle_timer: Option<RegistrationToken>,
     #[cfg(feature = "dbus")]
     stack_restore_notice_timer: Option<RegistrationToken>,
     #[cfg(feature = "dbus")]
@@ -2706,6 +2709,7 @@ impl Niri {
             launch_tracker: crate::launch::LaunchTracker::default(),
             stack_state_writer,
             stack_persist_timer: None,
+            stack_settle_timer: None,
             #[cfg(feature = "dbus")]
             stack_restore_notice_timer: None,
             #[cfg(feature = "dbus")]
@@ -2881,7 +2885,7 @@ impl Niri {
                 Timer::from_duration(Duration::from_secs(1)),
                 |_, _, state| {
                     state.niri.stack_persist_timer = None;
-                    state.niri.persist_stack_state();
+                    state.niri.persist_stack_state(false);
                     TimeoutAction::Drop
                 },
             )
@@ -2951,7 +2955,27 @@ impl Niri {
         self.stack_persist_fingerprint = 0;
     }
 
-    pub fn persist_stack_state(&mut self) {
+    /// Save again once the windows that are too young to be remembered have settled.
+    fn persist_settled_windows(&mut self) {
+        if self.stack_settle_timer.is_some() {
+            return;
+        }
+        let token = self
+            .event_loop
+            .insert_source(
+                Timer::from_duration(REMEMBERED_PLACE_TIME),
+                |_, _, state| {
+                    state.niri.stack_settle_timer = None;
+                    state.niri.persist_stack_state(false);
+                    TimeoutAction::Drop
+                },
+            )
+            .unwrap();
+        self.stack_settle_timer = Some(token);
+    }
+
+    /// `closing` also saves the windows of apps that are still starting.
+    pub fn persist_stack_state(&mut self, closing: bool) {
         if !self.config.borrow().layout.stacks.enabled {
             self.stack_persistence = None;
             return;
@@ -2966,7 +2990,12 @@ impl Niri {
         next.migrate_routes_to_runtime_locations(&previous, &locations);
 
         let mut live_routes = Vec::new();
+        let mut starting = false;
         self.layout.with_windows(|mapped, _, workspace_id, _| {
+            if !closing && mapped.age() <= REMEMBERED_PLACE_TIME {
+                starting = true;
+                return;
+            }
             let Some(workspace_id) = workspace_id else {
                 return;
             };
@@ -2990,6 +3019,9 @@ impl Niri {
                 live_routes.push(route);
             }
         });
+        if starting {
+            self.persist_settled_windows();
+        }
         next.replace_live_routes(live_routes);
         next.retain_routed_empty_workspaces();
         next.fit_for_persistence();
