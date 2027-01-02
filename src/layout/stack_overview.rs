@@ -1570,15 +1570,17 @@ impl<W: LayoutElement> Layout<W> {
         self.render_stack_drop_hint(ctx.renderer, output, push);
     }
 
-    /// The stack's name, or its number while it has none.
-    fn stack_label(&self, id: u64) -> String {
+    /// The stack's place in the order, which `focus-stack 2` uses, and its name. A default name has
+    /// a number of its own that the place would repeat or, once stacks were removed, contradict.
+    pub(super) fn stack_label(&self, id: u64) -> String {
         let Some(index) = self.stacks.iter().position(|stack| stack.id == id) else {
             return String::new();
         };
-        match &self.stacks[index].name {
-            Some(name) => name.clone(),
-            None => format!("Stack {}", index + 1),
-        }
+        let name = match &self.stacks[index].name {
+            Some(name) if !is_default_stack_name(name) => name,
+            _ => "Stack",
+        };
+        format!("{}{NUMBER_GAP}{name}", index + 1)
     }
 
     fn render_stack_drop_hint<R: NiriRenderer>(
@@ -1649,6 +1651,20 @@ impl<W: LayoutElement> Layout<W> {
             }
         });
     }
+}
+
+/// Between a stack's number and its name.
+const NUMBER_GAP: char = '\u{2002}';
+
+/// "Stack 2", also typed as "stack2".
+pub(super) fn is_default_stack_name(name: &str) -> bool {
+    let number = name
+        .get(..5)
+        .filter(|start| start.eq_ignore_ascii_case("stack"))
+        .map(|_| name[5..].trim_start());
+    number.is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 /// Draw a pill around `center`, and tell which area it covers.
@@ -2014,6 +2030,16 @@ impl Overview {
                 layout.set_font_description(Some(&font));
                 layout.set_single_paragraph_mode(true);
                 layout.set_text(text);
+                // The number is fainter than the name.
+                let typing = matches!(style, PillStyle::Edit | PillStyle::EditSelected);
+                if let Some(end) = text.find(NUMBER_GAP).filter(|_| !typing) {
+                    let mut faint = pango::AttrInt::new_foreground_alpha(u16::MAX / 20 * 11);
+                    faint.set_start_index(0);
+                    faint.set_end_index(end as u32);
+                    let attributes = pango::AttrList::new();
+                    attributes.insert(faint);
+                    layout.set_attributes(Some(&attributes));
+                }
                 if layout.pixel_size().0 > max_text {
                     layout.set_width(max_text * pango::SCALE);
                     layout.set_ellipsize(pango::EllipsizeMode::End);

@@ -539,6 +539,10 @@ fn a_new_stack_gets_a_name_and_stays_while_it_is_empty() {
     assert_eq!(name(&layout, stack).as_deref(), Some("Stack 3"));
     assert_eq!(layout.persisted_stack_snapshot().len(), 3);
 
+    assert!(rename(&mut layout, second, Some("Work")));
+    let labels = [home, stack, second].map(|id| layout.stack_label(id).replace('\u{2002}', " "));
+    assert_eq!(labels, ["1 Stack", "2 Stack", "3 Work"]);
+
     assert!(layout.remove_stack(Some(&WorkspaceReference::Id(stack))));
     assert_eq!(name(&layout, stack), None);
     layout.verify_invariants();

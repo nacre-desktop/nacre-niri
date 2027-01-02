@@ -31,7 +31,8 @@ Keys in this view. Those at the bottom of it can be clicked too:
 | S | Move every screen's stack one screen on, with two or more screens |
 | Escape | Back to the stack the view was opened from |
 
-Names are shown as they are. A stack without a name shows as "Stack" and its position.
+Names follow the stack's number, the one `focus-stack 2` uses: "1 Stack", "2 Work". A default
+name such as "Stack 3" shows without its own number.
 
 Windows can be dragged between stacks here. A stack dragged by its name trades places with the
 one it is dropped on, also on another screen. Dropped anywhere else on another screen, it trades
