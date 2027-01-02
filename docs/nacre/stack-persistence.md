@@ -1,11 +1,13 @@
 # Named stack persistence
 
-The Nacre-Niri fork stores named stack stacks and best-effort window placement rules at
-`$XDG_STATE_HOME/nacre-niri/stacks.json`. When `XDG_STATE_HOME` is unset it uses
-`$HOME/.local/state/nacre-niri/stacks.json`. This is runtime state, separate from the
-generated KDL configuration. It never launches applications.
+Lamella stores named stacks and best-effort window placement rules at
+`$XDG_STATE_HOME/lamella/stacks.json`. When `XDG_STATE_HOME` is unset it uses
+`$HOME/.local/state/lamella/stacks.json`. This is runtime state, separate from the
+generated KDL configuration. It never launches applications. Without this file, the one from before the
+rename (`nacre-niri/collections.json` beside it) is read once, and left as it is.
 
-The versioned JSON records stack order and names, each stack's original output,
+The versioned JSON records which stack was on which screen for the last 32 sets of screens
+([NN0058](NN0058-stacks-and-screens.md)), stack order and names, each stack's original output,
 workspace order and optional names, and the active workspace ordinal. Runtime stack and
 workspace IDs are not reused after restart. Named workspaces are recreated by name; unnamed
 workspaces are recreated by their position in the saved stack. Empty-slot retention is stored per

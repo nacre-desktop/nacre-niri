@@ -1,6 +1,6 @@
 # NN0025: Launch workspace affinity
 
-Nacre native launchers can register an application launch with nacre-niri before
+Nacre native launchers can register an application launch with Lamella before
 starting it. The compositor captures the current workspace and returns a real
 xdg-activation token. The launcher passes that value as
 `XDG_ACTIVATION_TOKEN` and `DESKTOP_STARTUP_ID`; the IPC token can also be bound

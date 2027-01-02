@@ -1,13 +1,14 @@
 # NN0001: stacks
 
-Stacks give a workspace stack a stable identity independent of its output.
+A stack is a pile of workspaces with a stable identity of its own, independent of any output.
+(Until 2027 it was called a collection. Configs with the old names still work.)
 The fork enables them by default. `layout { stacks { on false; } }` selects
 upstream behavior, including appending unplugged workspaces onto the primary output.
 
 ## Ownership and compatibility boundary
 
 `Layout` owns the stack registry: stable IDs, names, original-output identity,
-persistence, hidden workspace stacks, and the saved active workspace.
+persistence, hidden workspaces, and the saved active workspace.
 Each `Monitor` references its shown stack ID. A shown stack leases its
 workspace vector to the existing monitor presentation engine; hiding it returns
 that vector to the stack. This keeps upstream scrolling, workspace animation,
@@ -22,11 +23,13 @@ Consumers of those iterators must handle an absent monitor even while outputs ar
 connected. The recent-windows switcher lists windows in shown stacks only;
 hidden windows become eligible after their stack is shown. Overview previews
 may refer to hidden workspaces, whose stack-local index must never be used
-as an index into a shown monitor's workspace stack.
+as an index into a shown monitor's workspaces.
 
 ## Output lifetime
 
 An output initially receives its original stack, or a new stack.
+What happens when several screens come and go is described in
+[NN0058](NN0058-stacks-and-screens.md); the rest of this section is about one output.
 Unplug returns its entire stack to the registry, preserving workspace IDs, order,
 active workspace, and original-output identity. No workspace is appended elsewhere.
 With no outputs, stacks remain independently stored.
@@ -114,7 +117,7 @@ name, displayed output (null when hidden), active/focused status, and workspace 
 `StacksChanged` replaces the stack state, follows normal layout refresh,
 and participates in stack-aware event-stream state replication. Workspace and window
 events continue to expose hidden windows; stack membership is obtained from
-workspace IDs. Clients that need stack updates request the Nacre-Niri extension
+workspace IDs. Clients that need stack updates request the Lamella extension
 with `niri msg event-stream --stacks`; the default event stream omits stack
 events so stock Niri 26.04 clients can still parse the stream.
 `StackActivated { id }` identifies the newly shown stack. Clients that
@@ -139,7 +142,7 @@ that configured identity, so reloads preserve the runtime name and do not create
 Removing a declaration drops an unchanged config-only stack, while a renamed
 stack remains user-named and persistent. Empty trailing
 workspaces continue to follow upstream workspace rules within each shown stack.
-The named stack and workspace stack state file, routing rules, and restore
+The state file of named stacks and their workspaces, routing rules, and restore
 limits are documented in [stack persistence](stack-persistence.md).
 Removal runs after window close/move and during refresh; invalid saved return IDs
 fall back to an available stack.

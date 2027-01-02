@@ -313,7 +313,7 @@ fn egl_benchmark_overview_first_vs_second_wheel_scroll() {
         first_draw / second_draw.max(f64::EPSILON),
         first <= second + margin,
     );
-    if std::env::var_os("NACRE_NIRI_BENCHMARK_STRICT").is_some() {
+    if std::env::var_os("LAMELLA_BENCHMARK_STRICT").is_some() {
         assert!(
             first <= second + margin,
             "first scroll exceeded diagnostic margin"

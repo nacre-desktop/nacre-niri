@@ -1,12 +1,12 @@
 # NN0030 — session-lock owner checks from upstream Smithay
 
-nacre-niri was pinned to Smithay `ff5fa7df`, the same revision as niri v26.04.
+Lamella was pinned to Smithay `ff5fa7df`, the same revision as niri v26.04.
 In that revision, `ext_session_lock_v1.unlock_and_destroy` on a lock object that
 never received `locked` posts `InvalidUnlock` but still calls
 `SessionLockHandler::unlock()`. A client whose lock request was refused while
 another client held the lock could therefore end that lock.
 
-Upstream Smithay fixed this on 2026-08-11. nacre-niri now builds against
+Upstream Smithay fixed this on 2026-08-11. Lamella now builds against
 [`nacre-desktop/smithay`](https://github.com/nacre-desktop/smithay/tree/nacre/ff5fa7df-session-lock-fix)
 at `088a4795`, which is `ff5fa7df` plus these upstream commits, cherry-picked
 with `-x` and adapted only to the pre-`Dispatch2` trait shapes:
@@ -34,5 +34,5 @@ Smithay's own check and session-lock doc tests pass on the branch.
 
 ## Removal
 
-Drop the fork pin when nacre-niri moves to a niri release whose Smithay includes
+Drop the fork pin when Lamella moves to a niri release whose Smithay includes
 these commits (niri `main` already does).

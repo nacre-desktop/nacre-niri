@@ -91,7 +91,7 @@ pub struct Monitor<W: LayoutElement> {
     overview_progress: Option<OverviewProgress>,
     /// The overview zoom while it shows all stacks.
     stacks_zoom: Option<f64>,
-    /// Horizontal translation for an in-progress full-stack stack switch.
+    /// Horizontal translation for an in-progress stack switch.
     pub(super) stack_switch_offset_x: f64,
     pub(super) stack_switch_active: bool,
     /// Clock for driving animations.
@@ -1762,7 +1762,7 @@ impl<W: LayoutElement> Monitor<W> {
             .filter(move |(_ws, geo)| !cull || geo.intersection(output_geo).is_some())
     }
 
-    /// Return the closest workspace immediately outside the visible stack stack in each
+    /// Return the closest workspace immediately outside the visible workspaces in each
     /// direction. Overview scrolling renders these workspaces only after they enter the output,
     /// so their render elements and imports can be prepared ahead of that first reveal.
     pub(super) fn overview_prewarm_candidates(&self) -> Vec<(WorkspaceId, u64)> {

@@ -9,7 +9,7 @@ nacre {
 }
 ```
 
-Both flags default on in nacre-niri. The `NacreCapabilities` IPC response reports
+Both flags default on in Lamella. The `NacreCapabilities` IPC response reports
 `scratchpad` and `window_pinning` from the running configuration. Clients must
 check these values before emitting fork actions. Stock niri does not understand
 these actions or properties.
@@ -45,12 +45,12 @@ including initial floating sizing, when the pinning capability is enabled.
 ## Nacre integration
 
 N0114 emits Super+H (hide), Super+Shift+H (scratchpad), and Super+P (pin) only in
-`config/nacre-niri.kdl`, the N0111 overlay. Stock niri configuration retains its
+`config/lamella.kdl`, the N0111 overlay. Stock niri configuration retains its
 existing behavior. Super+Alt+H retains its existing force-close meaning; hiding a
 window is not a substitute for that action. Capability-specific unsupported
 metadata is removed only where equivalent behavior is supplied. Native pin rules
 for the audio mixer, share picker and picture-in-picture windows also stay in the
-fork overlay; its audit is `nacre-niri-unsupported.json`.
+fork overlay; its audit is `lamella-unsupported.json`.
 
 ## Validation
 

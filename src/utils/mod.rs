@@ -142,10 +142,10 @@ impl ResizeEdge {
 
 pub fn version() -> String {
     if let Some(v) = option_env!("NIRI_BUILD_VERSION_STRING") {
-        return if v.contains("(nacre-niri ") || v.ends_with("(nacre-niri)") {
+        return if v.contains("(lamella ") || v.ends_with("(lamella)") {
             String::from(v)
         } else {
-            format!("{v} (nacre-niri)")
+            format!("{v} (lamella)")
         };
     }
 
@@ -161,7 +161,7 @@ pub fn version() -> String {
     } else {
         format!("{MAJOR}.{MINOR:0>2}.{PATCH} ({commit})")
     };
-    format!("{upstream} (nacre-niri)")
+    format!("{upstream} (lamella)")
 }
 
 pub fn get_monotonic_time() -> Duration {
@@ -580,7 +580,7 @@ pub fn show_screenshot_notification(image_path: Option<&Path>) -> anyhow::Result
         Some("org.freedesktop.Notifications"),
         "Notify",
         &(
-            "niri",
+            "Lamella",
             0u32,
             image_url.as_ref().map(|url| url.as_str()).unwrap_or(""),
             "Screenshot captured",
@@ -693,7 +693,7 @@ mod tests {
     }
 
     #[test]
-    fn version_identifies_nacre_niri_builds() {
-        assert!(version().contains("(nacre-niri"));
+    fn version_identifies_lamella_builds() {
+        assert!(version().contains("(lamella"));
     }
 }

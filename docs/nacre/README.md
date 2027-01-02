@@ -1,4 +1,4 @@
-# Nacre Niri documentation
+# Lamella documentation
 
 These documents describe fork-specific behavior and integration contracts. They supplement the [upstream niri documentation](https://niri-wm.github.io/niri/) and are not general compositor setup guidance.
 
@@ -17,6 +17,7 @@ These documents describe fork-specific behavior and integration contracts. They 
 - [No idle wakeup from the fallback frame-callback timer](NN0043-idle-frame-timer.md)
 - [Damage hidden behind opaque windows is dropped](NN0053-opaque-damage.md)
 - [A view of all stacks, and deleting a stack](NN0056-stacks-view.md)
+- [Stacks and screens: rotating, trading, and coming back after a dock](NN0058-stacks-and-screens.md)
 
 ## Historical and integration notes
 

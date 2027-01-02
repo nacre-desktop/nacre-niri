@@ -1,6 +1,6 @@
 # NN0017 / N0121: final workaround sweep
 
-This audit starts at nacre-niri `835ed507` and Nacre `88cb0f2f`, after the
+This audit starts at Lamella `835ed507` and Nacre `88cb0f2f`, after the
 NN0015 integration. It supersedes the remaining-work dispositions in
 [NN0002](NN0002-nacre-integration.md), rather than rewriting that historical
 audit. NN0016 owns GPU reveal, layer/render changes and slides; those areas are
@@ -48,7 +48,7 @@ explicitly. A helper is removed only if neither compositor path uses it.
 | `niri_hover_probe.rs`, `niri_preview.rs`, acceptance monitor and verify tools | Proof, private preview and session acceptance/recovery tooling; test probes use bounded waits. | **C** These test Nacre integration, not end-user compositor behavior. Keep them and their fixtures. |
 | Panel/Pearl redock artifacts and UI restoration | NN0001 output restoration concerns stacks, not panel UI state. | **C** Keep Nacre restoration and motion tests. NN0016 owns current visual reveal work. |
 | Native detach, layer motion, overview geometry and stack previews | Reviewed NN0006/7/9/12–15 documents describe native support and integrated fixes. | **B** Keep using native protocols. **C** Client rendering, shell presentation and acceptance tooling remain outside the compositor. GPU reveal/visual acceptance stays with NN0016; this sweep does not claim that work complete. |
-| Generated include graph, startup, host output/keyboard settings, palettes, app rules and custom include | NN0002 moved portable defaults to the fork, but explicit configs do not implicitly inherit bundled defaults. | **C** Nacre owns session assembly, theme and app policy. Keep shared fragments; put every fork-only addition in `config/nacre-niri.kdl`, including native pin and edge config. User overrides retain their established order. |
+| Generated include graph, startup, host output/keyboard settings, palettes, app rules and custom include | NN0002 moved portable defaults to the fork, but explicit configs do not implicitly inherit bundled defaults. | **C** Nacre owns session assembly, theme and app policy. Keep shared fragments; put every fork-only addition in `config/lamella.kdl`, including native pin and edge config. User overrides retain their established order. |
 | Night light, display transactions and workspace preference migration (`niri_night_light.rs`, `niri_desktop.rs`, `niri_config.rs`) | Normal compositor/backend integration plus Nacre-owned settings and wlsunset lifecycle. | **C** Keep these adapters; no evidence that an IPC event can replace the external color-controller or settings writer contract. |
 | Cursor coordinates, shaped background blur, native panel drag, monitor mirroring, richer binding inspection | Capability gaps remain; no fake runtime implementation is removed by the shipped units. | **D/M–L each** Needs protocol/input/security/render design and compositor/client tests. Panel drag/non-consuming input require client-isolation semantics; defer rather than translate backend-specific hooks. |
 
@@ -135,7 +135,7 @@ Earlier dev-1 builds/tests used task-owned containers limited to 8 CPUs and
 two. Exact commands, source/tree identities, logs and numeric exit codes are
 retained under the task worktrees' ignored `.lead/` evidence directories.
 
-Hosted [CI run 41795656460](https://github.com/nacre-desktop/nacre-niri/actions/runs/41795656460)
+Hosted [CI run 41795656460](https://github.com/nacre-desktop/lamella/actions/runs/41795656460)
 on `8dcff015e53ff60993ae9fad1fd57368b92f1df7` passed the test, slow/randomized
 (200,000 cases), feature combinations, MSRV, rustfmt, Clippy, visual build,
 Fedora, Alpine and Nix jobs. Its overall result is failure solely because the

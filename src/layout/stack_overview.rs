@@ -44,7 +44,7 @@ pub(super) struct Overview {
     textures: RefCell<Vec<PreviewTexture>>,
     drop_hints: RefCell<HashMap<Output, InsertHintElement>>,
     /// Where the buttons and names of the stacks view were drawn last.
-    hits: RefCell<HashMap<Output, Vec<(StacksHit, Rectangle<f64, Logical>)>>>,
+    hits: RefCell<HashMap<Output, HitAreas>>,
     active_prewarm_open: RefCell<bool>,
     active_prewarm: RefCell<HashMap<Output, ActivePrewarmState>>,
     #[cfg(test)]
@@ -207,6 +207,8 @@ pub enum StackNameEdit {
     Commit,
     Cancel,
 }
+
+type HitAreas = Vec<(StacksHit, Rectangle<f64, Logical>)>;
 
 /// How a name or a button is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -14,7 +14,7 @@ scene offset, the layer surface's output-global origin, contour crop coordinates
 elapsed sample time, and eased progress. Each route/scale also has
 a `-plan.json` file containing the exact `LayerMotionPlan` plane tuples and
 root-local reveal descriptor sent toward Bead, plus a `-atlas.png` image of the
-plan's content atlas. Nacre-Niri uses those files and the full-root PNGs to
+plan's content atlas. Lamella uses those files and the full-root PNGs to
 compare compositor output against the existing `RevealArt.draw` result; these
 are not screenshots from a live compositor.
 

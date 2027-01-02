@@ -8,11 +8,11 @@ unchanged windows over it: on a 3440x1440 output with two tiled windows, the who
 output (4.95 M pixels) instead of the gaps (67 k pixels). wlroots' scene graph
 clips buffer damage to each node's visible region in the same way.
 
-nacre-niri builds against
+Lamella builds against
 [`nacre-desktop/smithay`](https://github.com/nacre-desktop/smithay/tree/nacre/ff5fa7df-session-lock-fix)
 at `c5c94e52`, which subtracts the opaque regions of the elements above from each
 element's damage. This change is Nacre-only, not upstream: carry it forward or
-upstream it when nacre-niri leaves that branch. It is off for a frame that has a
+upstream it when Lamella leaves that branch. It is off for a frame that has a
 framebuffer-effect element (blur behind a window), because the effect can sample
 content behind an opaque region.
 

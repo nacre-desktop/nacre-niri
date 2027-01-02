@@ -117,7 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         clap_complete::generate(
                             Nushell,
                             &mut Cli::command(),
-                            "niri",
+                            "lamella",
                             &mut io::stdout(),
                         );
                     }
@@ -126,7 +126,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         clap_complete::generate(
                             generator,
                             &mut Cli::command(),
-                            "niri",
+                            "lamella",
                             &mut io::stdout(),
                         );
                     }
@@ -333,17 +333,25 @@ fn env_config_path() -> Option<PathBuf> {
 }
 
 fn default_config_path() -> Option<PathBuf> {
-    let Some(dirs) = ProjectDirs::from("", "", "niri") else {
+    let config =
+        |name| ProjectDirs::from("", "", name).map(|dirs| dirs.config_dir().join("config.kdl"));
+    let Some(niri) = config("niri") else {
         warn!("error retrieving home directory");
         return None;
     };
-
-    let mut path = dirs.config_dir().to_owned();
-    path.push("config.kdl");
-    Some(path)
+    // The format is niri's, so a config made for niri is used as long as there is no own one.
+    Some(
+        config("lamella")
+            .filter(|path| path.exists())
+            .unwrap_or(niri),
+    )
 }
 
 fn system_config_path() -> PathBuf {
+    let own = PathBuf::from("/etc/lamella/config.kdl");
+    if own.exists() {
+        return own;
+    }
     PathBuf::from("/etc/niri/config.kdl")
 }
 

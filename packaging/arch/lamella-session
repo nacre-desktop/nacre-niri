@@ -4,7 +4,7 @@ set -u
 # Keep the stock niri session untouched and run this fork through its own units.
 if [ -n "${MANAGERPID:-}" ] && [ "${SYSTEMD_EXEC_PID:-}" = "$$" ]; then
     case "$(ps -p "$MANAGERPID" -o cmd=)" in
-        *systemd*--user*) exec /usr/bin/nacre-niri --session ;;
+        *systemd*--user*) exec /usr/bin/lamella --session ;;
     esac
 fi
 
@@ -14,14 +14,18 @@ if [ -f "$prepared/source-revision" ]; then
 else
     config="${HOME:-}/.config/nacre/niri/config.kdl"
 fi
-# Fork-only actions live in a generated overlay; stock niri keeps config.kdl.
-overlay="${config%/*}/nacre-niri.kdl"
-if [ -f "$overlay" ]; then
-    config="$overlay"
-fi
+# Fork-only actions live in a generated overlay; stock niri keeps config.kdl. Sessions set up
+# before the rename still have it under its old name.
+for overlay in "${config%/*}/lamella.kdl" "${config%/*}/nacre-niri.kdl"; do
+    if [ -f "$overlay" ]; then
+        config="$overlay"
+        break
+    fi
+done
 if command -v systemctl >/dev/null 2>&1; then
     if systemctl --user -q is-active graphical-session.target ||
        systemctl --user -q is-active niri.service ||
+       systemctl --user -q is-active lamella.service ||
        systemctl --user -q is-active nacre-niri.service; then
         echo 'A graphical session or Niri compositor is already running.' >&2
         exit 1
@@ -31,15 +35,15 @@ fi
 # Packaged Nacre starts the same uwsm session itself, after repairing the session files
 # a plain package upgrade left behind and putting its lock shim on PATH.
 if [ -x /usr/bin/nacre ] && [ -f /usr/share/nacre/package.json.installed ]; then
-    exec /usr/bin/nacre session nacre-niri
+    exec /usr/bin/nacre session lamella
 fi
 
 if [ ! -f "$config" ]; then
-    echo 'Generate the Nacre Niri session config before choosing nacre-niri.' >&2
+    echo 'Generate the Nacre Niri session config before choosing lamella.' >&2
     exit 1
 fi
 
-export NACRE_COMPOSITOR=niri XDG_CURRENT_DESKTOP=niri NACRE_NIRI_FORK=1
+export NACRE_COMPOSITOR=niri XDG_CURRENT_DESKTOP=niri NACRE_LAMELLA=1
 export NIRI_CONFIG="$config"
 export QT_QPA_PLATFORM='wayland;xcb' QT_QPA_PLATFORMTHEME=qt6ct
 export QT_WAYLAND_DISABLE_WINDOWDECORATION=1 XCURSOR_THEME=breeze_cursors XCURSOR_SIZE=24
@@ -48,7 +52,7 @@ case " ${UWSM_WAIT_VARNAMES-} " in
     *) UWSM_WAIT_VARNAMES="${UWSM_WAIT_VARNAMES-} NIRI_SOCKET" ;;
 esac
 export UWSM_WAIT_VARNAMES
-for name in WAYLAND_DISPLAY DISPLAY NIRI_SOCKET NACRE_COMPOSITOR NIRI_CONFIG NACRE_NIRI_FORK XCURSOR_SIZE XCURSOR_THEME; do
+for name in WAYLAND_DISPLAY DISPLAY NIRI_SOCKET NACRE_COMPOSITOR NIRI_CONFIG NACRE_LAMELLA XCURSOR_SIZE XCURSOR_THEME; do
     case " ${UWSM_FINALIZE_VARNAMES-} " in
         *" $name "*) ;;
         *) UWSM_FINALIZE_VARNAMES="${UWSM_FINALIZE_VARNAMES-} $name" ;;
@@ -64,28 +68,28 @@ fi
 
 if command -v uwsm >/dev/null 2>&1; then
     # -g -1: don't hold a black screen for up to 60 s while graphical.target waits for a slow boot unit.
-    exec uwsm start -g -1 -e -D niri -- /usr/bin/nacre-niri --session --config "$config"
+    exec uwsm start -g -1 -e -D niri -- /usr/bin/lamella --session --config "$config"
 fi
 
 if command -v systemctl >/dev/null 2>&1; then
     # Fails with "not loaded" until the units have been used once; nothing to reset then.
-    systemctl --user reset-failed nacre-niri.service nacre-niri-shutdown.target 2>/dev/null || :
+    systemctl --user reset-failed lamella.service lamella-shutdown.target 2>/dev/null || :
     systemctl --user import-environment || exit $?
     if command -v dbus-update-activation-environment >/dev/null 2>&1; then
         dbus-update-activation-environment --all || exit $?
     fi
     status=0
-    systemctl --user --wait start nacre-niri.service || status=$?
-    systemctl --user start --job-mode=replace-irreversibly nacre-niri-shutdown.target || shutdown_status=$?
+    systemctl --user --wait start lamella.service || status=$?
+    systemctl --user start --job-mode=replace-irreversibly lamella-shutdown.target || shutdown_status=$?
     if [ "$status" -eq 0 ] && [ "${shutdown_status:-0}" -ne 0 ]; then
         status=$shutdown_status
     fi
-    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP NIRI_SOCKET NACRE_NIRI_FORK NACRE_COMPOSITOR NIRI_CONFIG UWSM_WAIT_VARNAMES UWSM_FINALIZE_VARNAMES QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME QT_WAYLAND_DISABLE_WINDOWDECORATION XCURSOR_THEME XCURSOR_SIZE || unset_status=$?
+    systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_SESSION_TYPE XDG_CURRENT_DESKTOP NIRI_SOCKET NACRE_LAMELLA NACRE_COMPOSITOR NIRI_CONFIG UWSM_WAIT_VARNAMES UWSM_FINALIZE_VARNAMES QT_QPA_PLATFORM QT_QPA_PLATFORMTHEME QT_WAYLAND_DISABLE_WINDOWDECORATION XCURSOR_THEME XCURSOR_SIZE || unset_status=$?
     if [ "$status" -eq 0 ] && [ "${unset_status:-0}" -ne 0 ]; then
         status=$unset_status
     fi
     exit "$status"
 else
-    echo 'nacre-niri-session requires systemd user services.' >&2
+    echo 'lamella-session requires systemd user services.' >&2
     exit 1
 fi

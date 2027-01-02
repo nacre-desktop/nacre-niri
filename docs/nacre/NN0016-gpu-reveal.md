@@ -62,7 +62,7 @@ the ordinary animated plane mapping. The terminal copy and retained snapshot
 are capped at 64 MiB. Server SHM lifecycle, release behavior, and owner-desktop
 render cost still require hosted CI and desktop validation.
 
-Desktop validation remains: run the full nacre-niri CI job, the fixture-backed
+Desktop validation remains: run the full Lamella CI job, the fixture-backed
 GLES test, the 200,000-case layer-motion property suite, and the explicit
 release-mode `reveal_headless_gles_cost_benchmark`; record `eglinfo -B` vendor,
 renderer, and version alongside the separate draw-submit and fence-wait

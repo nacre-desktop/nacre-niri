@@ -1,7 +1,7 @@
 # NN0056 — a view of all stacks
 
 `toggle-stacks-view` opens the overview zoomed out until every hidden stack
-(a "stack" here and in Nacre's menus) fits next to the shown one. `toggle-overview` keeps its own
+fits next to the shown one. `toggle-overview` keeps its own
 zoom and shows only the current stack: other stacks and the scratchpad are drawn in the stacks view
 alone. Used while the overview is open, the action zooms out from there without a jump, and
 the other stacks come in from the sides.
@@ -17,18 +17,37 @@ in at the other. With an even number, the one just left stays on the side it mov
 only a held key draws the opposite stack on both sides. Previews never get smaller than 18 % of
 the output, so from six stacks on the outer ones come into view by rotating.
 
-Keys in this view, also shown at the bottom of it:
+Keys in this view. Those at the bottom of it can be clicked too:
 
 | Key | Does |
 | --- | --- |
-| Left / Right, Tab / Shift+Tab, mouse wheel | Rotate the stacks |
+| Left / Right, Tab / Shift+Tab, mouse wheel | Turn the row of stacks |
+| 1 to 9 | Bring that stack to the middle |
 | Up / Down | Change workspace in the middle stack |
 | Enter, or a click on a workspace | Open it |
 | N | New stack |
+| R, F2, or a click on a name | Rename. Enter keeps the name, Escape the old one; an empty name removes it |
 | Delete | Remove the middle stack |
+| S | Move every screen's stack one screen on, with two or more screens |
 | Escape | Back to the stack the view was opened from |
 
-Windows can be dragged between stacks here.
+Names start with the stack's number, the one `focus-stack 2` and Nacre's stack menu use.
+
+Windows can be dragged between stacks here. A stack dragged by its name trades places with the
+one it is dropped on, also on another screen. Dropped anywhere else on another screen, it trades
+with the stack shown there.
+
+## Touchpad
+
+| Fingers | Left and right | Up and down |
+| --- | --- | --- |
+| Three | Turn the row of stacks, wherever the pointer is | Change workspace |
+| Two, over the middle stack | Slide the windows of that workspace | Change workspace |
+| Two, anywhere else | Turn the row of stacks | Change workspace |
+
+What a swipe does is decided when it starts, so a stack sliding in under the pointer does not
+change it. The row follows the fingers. When they let go it glides on with their speed and stops
+at a stack.
 
 `remove-stack [reference]` deletes a stack, by default the focused one. It never
 closes a window: workspaces with content move, in order, behind those of the nearest

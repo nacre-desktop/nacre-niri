@@ -148,7 +148,7 @@ pub enum Request {
         /// Output name; `None` means the focused output.
         output: Option<String>,
     },
-    /// Start an event stream including Nacre-Niri workspace stack and keyboard lock events.
+    /// Start an event stream including Lamella workspace stack and keyboard lock events.
     ///
     /// Use this extension when communicating with a compositor that supports it. The standard
     /// [`EventStream`][Request::EventStream] remains compatible with clients that do not know
@@ -219,7 +219,7 @@ pub enum Response {
     Casts(Vec<Cast>),
 }
 
-/// Capabilities implemented by this nacre-niri instance and enabled in its config.
+/// Capabilities implemented by this lamella instance and enabled in its config.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct NacreCapabilities {

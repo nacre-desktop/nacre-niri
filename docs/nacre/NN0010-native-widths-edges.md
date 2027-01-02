@@ -82,7 +82,7 @@ contract and example configuration. Cue support is reported separately as the
 compatibility input surfaces.
 
 Nacre owns panel selection, lip hit testing, dwell settings, and generated edge
-actions. Fork-only configuration belongs in its sibling `nacre-niri.kdl` overlay;
+actions. Fork-only configuration belongs in its sibling `lamella.kdl` overlay;
 stock niri configurations never include it. Native source takeover must follow
 an accepted IPC stream, rather than binary identity alone.
 

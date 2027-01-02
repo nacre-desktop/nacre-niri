@@ -1,35 +1,39 @@
 # Maintainer: Siverteh <92440237+Siverteh@users.noreply.github.com>
-pkgname=nacre-niri
+pkgname=lamella
 # Seed only; pkgver() replaces this with the selected source revision.
 pkgver=26.04
 pkgrel=1
-pkgdesc='Nacre-compatible Niri compositor, installable beside stock niri'
+pkgdesc='Scrollable-tiling Wayland compositor with stacks of workspaces, based on niri'
 arch=('x86_64')
-url='https://github.com/nacre-desktop/nacre-niri'
+url='https://github.com/nacre-desktop/lamella'
 license=('GPL-3.0-or-later')
 # Build the checkout containing this recipe, or explicitly select an immutable revision.
 # Run from packaging/arch; standalone recipe copies must provide _commit.
 _commit=${_commit:-$(git rev-parse --verify HEAD)}
 [[ $_commit =~ ^[0-9a-f]{40}$ ]] || return 1
-source=("nacre-niri::git+https://github.com/nacre-desktop/nacre-niri.git#commit=${_commit}"
-        'nacre-niri-session' 'nacre-niri-fork.desktop')
+source=("lamella::git+https://github.com/nacre-desktop/lamella.git#commit=${_commit}"
+        'lamella-session' 'lamella.desktop')
 sha256sums=('SKIP'
-            'e40fda2e6c0a3ea4c6f0d2c8169f9a804c2ba20c64c67772522fd7be48279687'
-            '33b55bfedc42a061818b329f75aea93113da8501574ca033bc5c1f2298ff036e')
+            '7692f7d66d32c5b1559cc0f40119a5f01376c6a24daee47bcc42ad16664571c0'
+            '825235a3d22159fb548aaeb7b38399ad6971c671162a55a15c7f695c2b87e68c')
 # Keep stock niri available for rollback; systemd owns the fallback units and Bash runs the wrapper.
 depends=('niri>=26.04' 'systemd' 'bash' 'cairo' 'glib2' 'glibc' 'libdisplay-info' 'libgcc' 'libinput' 'libpipewire' 'libxkbcommon' 'mesa' 'pango' 'pixman' 'seatd' 'systemd-libs')
 makedepends=('git' 'rust' 'cargo' 'clang' 'cmake' 'ninja' 'pkgconf' 'wayland-protocols')
+# Its name until January 2027.
+provides=('nacre-niri')
+conflicts=('nacre-niri')
+replaces=('nacre-niri')
 optdepends=('xwayland-satellite: run X11 applications')
 backup=()
 options=('!lto')
 
 pkgver() {
-  cd "$srcdir/nacre-niri"
+  cd "$srcdir/lamella"
   printf '26.04.r%s.g%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 prepare() {
-  cd "$srcdir/nacre-niri"
+  cd "$srcdir/lamella"
   source_rev=$(git rev-parse HEAD)
   if [[ "$source_rev" != "$_commit" ]]; then
     printf 'Source revision mismatch: %s (expected %s)\n' "$source_rev" "$_commit" >&2
@@ -38,21 +42,23 @@ prepare() {
 }
 
 build() {
-  cd "$srcdir/nacre-niri"
+  cd "$srcdir/lamella"
   export CARGO_HOME="$srcdir/cargo-home"
   export CARGO_TARGET_DIR="$srcdir/target"
-  export NIRI_BUILD_VERSION_STRING="26.04 (nacre-niri ${_commit})"
+  export NIRI_BUILD_VERSION_STRING="26.04 (lamella ${_commit})"
   nice -n 10 cargo build --release --locked -j2
 }
 
 package() {
-  cd "$srcdir/nacre-niri"
-  install -Dm755 "$srcdir/target/release/niri" "$pkgdir/usr/bin/nacre-niri"
-  install -Dm755 "$srcdir/nacre-niri-session" "$pkgdir/usr/bin/nacre-niri-session"
-  install -Dm644 "$srcdir/nacre-niri-fork.desktop" "$pkgdir/usr/share/wayland-sessions/nacre-niri-fork.desktop"
+  cd "$srcdir/lamella"
+  install -Dm755 "$srcdir/target/release/niri" "$pkgdir/usr/bin/lamella"
+  install -Dm755 "$srcdir/lamella-session" "$pkgdir/usr/bin/lamella-session"
+  # A session that was started before the upgrade still calls the old name.
+  ln -s lamella "$pkgdir/usr/bin/nacre-niri"
+  install -Dm644 "$srcdir/lamella.desktop" "$pkgdir/usr/share/wayland-sessions/lamella.desktop"
   install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" docs/nacre/licenses/*.txt
-  install -Dm644 resources/niri.service "$pkgdir/usr/lib/systemd/user/nacre-niri.service"
-  install -Dm644 resources/niri-shutdown.target "$pkgdir/usr/lib/systemd/user/nacre-niri-shutdown.target"
-  sed -i 's/^Description=.*/Description=Shutdown running nacre-niri session/' "$pkgdir/usr/lib/systemd/user/nacre-niri-shutdown.target"
-  sed -i 's/ExecStart=niri --session/ExecStart=\/usr\/bin\/nacre-niri --session/' "$pkgdir/usr/lib/systemd/user/nacre-niri.service"
+  install -Dm644 resources/niri.service "$pkgdir/usr/lib/systemd/user/lamella.service"
+  install -Dm644 resources/niri-shutdown.target "$pkgdir/usr/lib/systemd/user/lamella-shutdown.target"
+  sed -i 's/^Description=.*/Description=Shutdown running lamella session/' "$pkgdir/usr/lib/systemd/user/lamella-shutdown.target"
+  sed -i 's/ExecStart=niri --session/ExecStart=\/usr\/bin\/lamella --session/' "$pkgdir/usr/lib/systemd/user/lamella.service"
 }

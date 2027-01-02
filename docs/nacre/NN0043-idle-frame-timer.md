@@ -7,7 +7,7 @@ reach (occluded, on an inactive workspace, unchanged) still gets one and does
 not stall. It also wakes the compositor once a second forever, even with
 nothing on screen changing.
 
-nacre-niri arms that timer only after a `wl_surface.commit` (the only way a
+Lamella arms that timer only after a `wl_surface.commit` (the only way a
 frame callback becomes current) and keeps it ticking while commits keep coming.
 It drops after the first tick that saw no commit since the previous one: by
 then every outstanding callback was either sent by that tick, or had already

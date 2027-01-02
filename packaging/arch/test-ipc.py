@@ -12,7 +12,7 @@ import tempfile
 from threading import Thread
 
 def request(binary, args, expected, reply):
-    with tempfile.TemporaryDirectory(prefix="nacre-niri-ipc-") as temp:
+    with tempfile.TemporaryDirectory(prefix="lamella-ipc-") as temp:
         socket_path = Path(temp) / "niri.sock"
         errors = []
         server = socket.socket(socket.AF_UNIX)
@@ -62,7 +62,7 @@ def request(binary, args, expected, reply):
 
 
 def event_stream(binary, request, expected, event):
-    with tempfile.TemporaryDirectory(prefix="nacre-niri-stream-") as temp:
+    with tempfile.TemporaryDirectory(prefix="lamella-stream-") as temp:
         socket_path = Path(temp) / "niri.sock"
         errors = []
         server = socket.socket(socket.AF_UNIX)
@@ -121,10 +121,10 @@ def main():
     version = subprocess.run(
         [str(fork), "--version"], check=True, capture_output=True, text=True
     ).stdout.strip()
-    match = re.search(r"nacre-niri ([0-9a-f]{40})", version)
+    match = re.search(r"lamella ([0-9a-f]{40})", version)
     if not match:
         raise AssertionError(f"fork identity with full revision missing from version: {version}")
-    expected_version = f"26.04 (nacre-niri {match.group(1)})"
+    expected_version = f"26.04 (lamella {match.group(1)})"
 
     fork_reply = request(fork, ["version"], "Version", {"Version": expected_version})
     if fork_reply["compositor"] != expected_version or fork_reply["cli"] != expected_version:
