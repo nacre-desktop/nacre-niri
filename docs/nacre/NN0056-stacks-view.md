@@ -32,7 +32,8 @@ Keys in this view. Those at the bottom of it can be clicked too:
 | Escape | Back to the stack the view was opened from |
 
 Names follow the stack's number, the one `focus-stack 2` uses: "1 Stack", "2 Work". A default
-name such as "Stack 3" shows without its own number.
+name such as "Stack 3" shows without its own number. Names and buttons take their colors from the active
+window border (`layout { border { active-color } }`), or the focus ring when the border is off.
 
 Windows can be dragged between stacks here. A stack dragged by its name trades places with the
 one it is dropped on, also on another screen. Dropped anywhere else on another screen, it trades
