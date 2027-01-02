@@ -33,7 +33,9 @@ placement can be used on a later launch.
 
 Remembered placement is for an app that starts. Once an app has had a window open for 10 seconds,
 another window of it opens on the active workspace, like any new window. Within those 10 seconds
-the windows that the app brings along still go to their remembered places.
+the windows that the app brings along still go to their remembered places. Its new windows are
+remembered only after that time, so the first one does not draw the next ones to its workspace.
+Logging out saves all of them.
 
 The reader accepts only the current schema and rejects files over 4 MiB, more than 128 named
 stacks, more than 256 workspaces in one stack, or more than 4096 window routes.

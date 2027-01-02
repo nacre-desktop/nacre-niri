@@ -169,7 +169,7 @@ window-rule {
     assert_eq!(explicit_output.as_deref(), Some("headless-2"));
     assert_ne!(explicit_output_workspace, Some(remembered_workspace));
 
-    fixture.niri().persist_stack_state();
+    fixture.niri().persist_stack_state(true);
     let persisted = fixture
         .niri()
         .stack_persistence
@@ -232,4 +232,42 @@ fn persistence_timer_arms_only_on_change() {
     fixture.client(client).window(&surface).set_title("Renamed");
     fixture.double_roundtrip(client);
     assert!(disarm(&mut fixture), "a title change arms the save timer");
+}
+
+#[test]
+fn a_second_window_soon_after_the_first_opens_where_the_user_is() {
+    let mut fixture = Fixture::with_config(Config::default());
+    fixture.niri().stack_persistence = Some(PersistedStacks::empty());
+    fixture.add_output(1, (1280, 720));
+    fixture.niri().layout.create_stack(Some("desk".into()));
+
+    mapped_window(&mut fixture, "org.example.Terminal", "One");
+    let (_, first) = assignment(&fixture, "org.example.Terminal", "One");
+    fixture.niri().persist_stack_state(false);
+    assert!(
+        fixture.niri().stack_settle_timer.is_some(),
+        "the window is saved once its app has started"
+    );
+
+    // Two seconds later, on the next workspace.
+    fixture.niri().layout.switch_workspace_down();
+    let here = fixture.niri().layout.active_workspace().unwrap().id();
+    mapped_window(&mut fixture, "org.example.Terminal", "Two");
+    let (_, second) = assignment(&fixture, "org.example.Terminal", "Two");
+    assert_eq!(second, Some(here));
+    assert_ne!(second, first);
+
+    // Then both places are remembered.
+    fixture
+        .niri()
+        .layout
+        .with_windows_mut(|window, _| window.set_age(Duration::from_secs(11)));
+    fixture.niri().persist_stack_state(false);
+    let saved = fixture.niri().stack_persistence.as_ref().unwrap();
+    let route = |title| saved.route_for_window(Some("org.example.Terminal"), Some(title));
+    assert!(route("One").is_some() && route("Two").is_some());
+    assert_ne!(
+        route("One").unwrap().workspace,
+        route("Two").unwrap().workspace
+    );
 }
