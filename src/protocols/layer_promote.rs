@@ -35,7 +35,7 @@ pub struct PromotedLayer {
     pub body_origin: Point<f64, Logical>,
     output_origin: Point<f64, Logical>,
     pub workspace: u64,
-    collection: Option<u64>,
+    stack: Option<u64>,
     pub moving: bool,
     pub serial: u32,
     origin_output: Output,
@@ -133,8 +133,8 @@ impl Niri {
             .to_physical_precise_round(scale)
             .to_logical(scale)
     }
-    /// Follow workspace/collection ownership using public layout observations;
-    /// promotion does not add a second layout surface or edit collection state.
+    /// Follow workspace/stack ownership using public layout observations;
+    /// promotion does not add a second layout surface or edit stack state.
     pub fn refresh_layer_promotions(&mut self) {
         let changes = self
             .layer_promote_manager_state
@@ -150,13 +150,15 @@ impl Niri {
                 } else {
                     match workspace {
                         Some((Some(mon), _, ws)) => Some((mon.output().clone(), ws.id().get())),
-                        Some((None, _, _)) => None, // monitorless or hidden collection
+                        // A hidden stack: stay on its output, and follow it when the outputs are
+                        // arranged anew, so that the next swipe shows it in the right place.
+                        Some((None, _, _)) => Some((p.output.clone(), p.workspace)),
                         None => {
                             // Empty workspaces may be reclaimed because this root is
-                            // not a layout tile. Retain it within its own collection.
+                            // not a layout tile. Retain it within its own stack.
                             self.layout
                                 .outputs()
-                                .find(|o| self.layout.collection_for_output(o) == p.collection)
+                                .find(|o| self.layout.stack_for_output(o) == p.stack)
                                 .and_then(|o| {
                                     self.layout.monitor_for_output(o).map(|mon| {
                                         (o.clone(), mon.active_workspace_ref().id().get())
@@ -226,7 +228,7 @@ impl Niri {
             && !self.layout.is_overview_open()
             && self.layout.outputs().any(|output| {
                 self.layout
-                    .collection_switch_transform_for_workspace(output, p.workspace)
+                    .stack_switch_transform_for_workspace(output, p.workspace)
                     .is_some()
             })
             && is_mapped(p.layer.wl_surface())
@@ -235,7 +237,7 @@ impl Niri {
         self.promotion_visible(p)
             && !self
                 .layout
-                .collection_switch_involves_workspace(&p.output, p.workspace)
+                .stack_switch_involves_workspace(&p.output, p.workspace)
             && self
                 .layout
                 .monitor_for_output(&p.output)
@@ -254,7 +256,7 @@ impl Niri {
             .values()
             .filter(|p| {
                 self.layout
-                    .collection_switch_transform_for_workspace(output, p.workspace)
+                    .stack_switch_transform_for_workspace(output, p.workspace)
                     .is_some()
                     && self.promotion_visible(p)
             })
@@ -327,7 +329,7 @@ impl Niri {
         if let Some(mon) = self.layout.monitor_for_output(&output) {
             p.workspace = mon.active_workspace_ref().id().get();
         }
-        p.collection = self.layout.collection_for_output(&output);
+        p.stack = self.layout.stack_for_output(&output);
         let scale = output.current_scale();
         with_states(surface, |states| {
             send_scale_transform(surface, states, scale, output.current_transform())
@@ -598,7 +600,7 @@ impl State {
                     }
                     manager.order = manager.order.wrapping_add(1);
                     let dock_zone = layer.cached_state().exclusive_zone;
-                    let collection = self.niri.layout.collection_for_output(&output);
+                    let stack = self.niri.layout.stack_for_output(&output);
                     manager.promoted.insert(
                         surface.clone(),
                         PromotedLayer {
@@ -609,7 +611,7 @@ impl State {
                             body_origin: origin,
                             output_origin,
                             workspace,
-                            collection,
+                            stack,
                             moving: false,
                             serial,
                             order: manager.order,

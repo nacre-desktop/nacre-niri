@@ -1,4 +1,4 @@
-//! Versioned state and exact window routing rules for persistent named collections.
+//! Versioned state and exact window routing rules for persistent named stacks.
 //!
 //! The compositor calls `save_atomic` only after a debounced logical state change. Window routes
 //! intentionally use stable app-id/title strings rather than runtime window IDs; those IDs change
@@ -12,28 +12,34 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use super::workspace::WorkspaceId;
+use super::stack_screens::{Arrangement, MAX_ARRANGEMENTS};
+use super::workspace::{OutputId, WorkspaceId};
 
 const STATE_VERSION: u32 = 1;
 const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
-const MAX_COLLECTIONS: usize = 128;
-const MAX_WORKSPACES_PER_COLLECTION: usize = 256;
+const MAX_STACKS: usize = 128;
+const MAX_WORKSPACES_PER_STACK: usize = 256;
 const MAX_WINDOW_ROUTES: usize = 4096;
-const MAX_COLLECTION_NAME_BYTES: usize = 256;
+const MAX_STACK_NAME_BYTES: usize = 256;
 const MAX_WORKSPACE_NAME_BYTES: usize = 256;
 const MAX_APP_ID_BYTES: usize = 1024;
 const MAX_TITLE_BYTES: usize = 2048;
+const MAX_SCREENS: usize = 16;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PersistedCollections {
+pub(crate) struct PersistedStacks {
     pub version: u32,
-    /// Ordered named collection stacks. Runtime IDs are deliberately not persisted.
-    pub collections: Vec<PersistedCollection>,
+    /// Ordered named stacks. Runtime IDs are deliberately not persisted.
+    #[serde(alias = "collections")]
+    pub stacks: Vec<PersistedStack>,
     /// Historical routes stay here after their windows close or the user logs out.
     #[serde(default)]
     pub window_routes: Vec<PersistedWindowRoute>,
+    /// Which stack was on which screen, for every set of screens used. The latest is last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arrangements: Vec<PersistedArrangement>,
     /// Process-local IDs that tie persisted ordinals to their startup-created workspaces.
     #[serde(skip)]
     runtime_workspace_ids: HashMap<(String, usize), WorkspaceId>,
@@ -41,7 +47,7 @@ pub(crate) struct PersistedCollections {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PersistedCollection {
+pub(crate) struct PersistedStack {
     /// Runtime-facing name; it may differ from the original config declaration after rename.
     pub name: String,
     /// Config declaration that originally created this stack, retained as a stable alias.
@@ -67,8 +73,36 @@ pub(crate) struct PersistedWorkspace {
 pub(crate) struct PersistedWindowRoute {
     pub app_id: Option<String>,
     pub title: Option<String>,
-    pub collection: String,
+    #[serde(alias = "collection")]
+    pub stack: String,
     pub workspace: PersistedWorkspaceRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PersistedArrangement {
+    pub screens: Vec<PersistedScreen>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PersistedScreen {
+    pub screen: String,
+    /// Nothing for a stack without a name, which is not saved.
+    pub stack: Option<String>,
+}
+
+impl PersistedArrangement {
+    fn fits_persistence_limits(&self) -> bool {
+        let fits = |text: &String| !text.is_empty() && text.len() <= MAX_STACK_NAME_BYTES;
+        // One screen shows whatever was used last, so there is nothing to put back.
+        (2..=MAX_SCREENS).contains(&self.screens.len())
+            && self
+                .screens
+                .iter()
+                .all(|s| fits(&s.screen) && s.stack.as_ref().is_none_or(fits))
+            && self.screens.iter().any(|s| s.stack.is_some())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,19 +112,20 @@ pub(crate) enum PersistedWorkspaceRef {
     Ordinal(usize),
 }
 
-impl PersistedCollection {
+impl PersistedStack {
     fn fits_persistence_limits(&self) -> bool {
         !self.name.is_empty()
-            && self.name.len() <= MAX_COLLECTION_NAME_BYTES
+            && self.name.len() <= MAX_STACK_NAME_BYTES
             && self
                 .configured_origin
                 .as_ref()
-                .is_none_or(|name| !name.is_empty() && name.len() <= MAX_COLLECTION_NAME_BYTES)
-            && self.original_output.as_ref().is_none_or(|output| {
-                !output.is_empty() && output.len() <= MAX_COLLECTION_NAME_BYTES
-            })
+                .is_none_or(|name| !name.is_empty() && name.len() <= MAX_STACK_NAME_BYTES)
+            && self
+                .original_output
+                .as_ref()
+                .is_none_or(|output| !output.is_empty() && output.len() <= MAX_STACK_NAME_BYTES)
             && !self.workspaces.is_empty()
-            && self.workspaces.len() <= MAX_WORKSPACES_PER_COLLECTION
+            && self.workspaces.len() <= MAX_WORKSPACES_PER_STACK
             && self.workspaces.iter().all(|workspace| {
                 workspace
                     .name
@@ -109,13 +144,13 @@ impl PersistedWindowRoute {
                 .title
                 .as_ref()
                 .is_none_or(|title| title.len() <= MAX_TITLE_BYTES)
-            && !self.collection.is_empty()
-            && self.collection.len() <= MAX_COLLECTION_NAME_BYTES
+            && !self.stack.is_empty()
+            && self.stack.len() <= MAX_STACK_NAME_BYTES
             && match &self.workspace {
                 PersistedWorkspaceRef::Name(name) => {
                     !name.is_empty() && name.len() <= MAX_WORKSPACE_NAME_BYTES
                 }
-                PersistedWorkspaceRef::Ordinal(index) => *index < MAX_WORKSPACES_PER_COLLECTION,
+                PersistedWorkspaceRef::Ordinal(index) => *index < MAX_WORKSPACES_PER_STACK,
             }
     }
 }
@@ -137,91 +172,97 @@ impl From<io::Error> for PersistenceError {
 impl std::fmt::Display for PersistenceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Io(error) => write!(f, "collection state I/O error: {error}"),
-            Self::Invalid(reason) => write!(f, "invalid collection state: {reason}"),
+            Self::Io(error) => write!(f, "stack state I/O error: {error}"),
+            Self::Invalid(reason) => write!(f, "invalid stack state: {reason}"),
             Self::UnsupportedVersion(version) => {
-                write!(f, "unsupported collection state version {version}")
+                write!(f, "unsupported stack state version {version}")
             }
-            Self::TooLarge => write!(f, "collection state exceeds {MAX_STATE_BYTES} bytes"),
+            Self::TooLarge => write!(f, "stack state exceeds {MAX_STATE_BYTES} bytes"),
         }
     }
 }
 
 impl std::error::Error for PersistenceError {}
 
-impl PersistedCollections {
+impl PersistedStacks {
     pub fn empty() -> Self {
         Self {
             version: STATE_VERSION,
-            collections: Vec::new(),
+            stacks: Vec::new(),
             window_routes: Vec::new(),
+            arrangements: Vec::new(),
             runtime_workspace_ids: HashMap::new(),
         }
     }
 
     pub fn same_persisted_state(&self, other: &Self) -> bool {
         self.version == other.version
-            && self.collections == other.collections
+            && self.stacks == other.stacks
             && self.window_routes == other.window_routes
+            && self.arrangements == other.arrangements
     }
 
     pub fn validate(&self) -> Result<(), PersistenceError> {
         if self.version != STATE_VERSION {
             return Err(PersistenceError::UnsupportedVersion(self.version));
         }
-        if self.collections.len() > MAX_COLLECTIONS {
-            return Err(PersistenceError::Invalid("too many collections"));
+        if self.stacks.len() > MAX_STACKS {
+            return Err(PersistenceError::Invalid("too many stacks"));
         }
         if self.window_routes.len() > MAX_WINDOW_ROUTES {
             return Err(PersistenceError::Invalid("too many window routes"));
         }
+        if self.arrangements.len() > MAX_ARRANGEMENTS
+            || !self
+                .arrangements
+                .iter()
+                .all(PersistedArrangement::fits_persistence_limits)
+        {
+            return Err(PersistenceError::Invalid("invalid screen arrangement"));
+        }
         let mut workspace_names = std::collections::HashSet::new();
-        for (idx, collection) in self.collections.iter().enumerate() {
-            if collection.name.is_empty() || collection.name.len() > MAX_COLLECTION_NAME_BYTES {
-                return Err(PersistenceError::Invalid("invalid collection name length"));
+        for (idx, stack) in self.stacks.iter().enumerate() {
+            if stack.name.is_empty() || stack.name.len() > MAX_STACK_NAME_BYTES {
+                return Err(PersistenceError::Invalid("invalid stack name length"));
             }
-            if collection
+            if stack
                 .configured_origin
                 .as_ref()
-                .is_some_and(|name| name.is_empty() || name.len() > MAX_COLLECTION_NAME_BYTES)
+                .is_some_and(|name| name.is_empty() || name.len() > MAX_STACK_NAME_BYTES)
             {
-                return Err(PersistenceError::Invalid(
-                    "invalid configured collection origin",
-                ));
+                return Err(PersistenceError::Invalid("invalid configured stack origin"));
             }
-            if collection
+            if stack
                 .original_output
                 .as_ref()
-                .is_some_and(|output| output.is_empty() || output.len() > MAX_COLLECTION_NAME_BYTES)
+                .is_some_and(|output| output.is_empty() || output.len() > MAX_STACK_NAME_BYTES)
             {
                 return Err(PersistenceError::Invalid("invalid original output name"));
             }
-            if self.collections[..idx]
+            if self.stacks[..idx]
                 .iter()
-                .any(|previous| previous.name == collection.name)
+                .any(|previous| previous.name == stack.name)
             {
-                return Err(PersistenceError::Invalid("duplicate collection name"));
+                return Err(PersistenceError::Invalid("duplicate stack name"));
             }
-            if collection.configured_origin.as_ref().is_some_and(|origin| {
-                self.collections[..idx]
+            if stack.configured_origin.as_ref().is_some_and(|origin| {
+                self.stacks[..idx]
                     .iter()
                     .any(|previous| previous.configured_origin.as_ref() == Some(origin))
             }) {
                 return Err(PersistenceError::Invalid(
-                    "duplicate configured collection origin",
+                    "duplicate configured stack origin",
                 ));
             }
-            if collection.workspaces.is_empty()
-                || collection.workspaces.len() > MAX_WORKSPACES_PER_COLLECTION
-            {
+            if stack.workspaces.is_empty() || stack.workspaces.len() > MAX_WORKSPACES_PER_STACK {
                 return Err(PersistenceError::Invalid("invalid workspace count"));
             }
-            if collection.active_workspace >= collection.workspaces.len() {
+            if stack.active_workspace >= stack.workspaces.len() {
                 return Err(PersistenceError::Invalid(
                     "active workspace is out of range",
                 ));
             }
-            for workspace in &collection.workspaces {
+            for workspace in &stack.workspaces {
                 if workspace
                     .name
                     .as_ref()
@@ -251,8 +292,8 @@ impl PersistedCollections {
             {
                 return Err(PersistenceError::Invalid("window title is too long"));
             }
-            if route.collection.is_empty() || route.collection.len() > MAX_COLLECTION_NAME_BYTES {
-                return Err(PersistenceError::Invalid("invalid route collection name"));
+            if route.stack.is_empty() || route.stack.len() > MAX_STACK_NAME_BYTES {
+                return Err(PersistenceError::Invalid("invalid route stack name"));
             }
             match &route.workspace {
                 PersistedWorkspaceRef::Name(name)
@@ -260,9 +301,7 @@ impl PersistedCollections {
                 {
                     return Err(PersistenceError::Invalid("invalid route workspace name"));
                 }
-                PersistedWorkspaceRef::Ordinal(index)
-                    if *index >= MAX_WORKSPACES_PER_COLLECTION =>
-                {
+                PersistedWorkspaceRef::Ordinal(index) if *index >= MAX_WORKSPACES_PER_STACK => {
                     return Err(PersistenceError::Invalid("route workspace is out of range"));
                 }
                 _ => {}
@@ -290,9 +329,7 @@ impl PersistedCollections {
         });
         if let Some(first) = exact.next() {
             return exact
-                .all(|route| {
-                    route.collection == first.collection && route.workspace == first.workspace
-                })
+                .all(|route| route.stack == first.stack && route.workspace == first.workspace)
                 .then_some(first);
         }
         if let Some(app_id) = app_id {
@@ -301,9 +338,8 @@ impl PersistedCollections {
                 .iter()
                 .filter(|route| route.app_id.as_deref() == Some(app_id));
             if let Some(first) = matching.next() {
-                let unambiguous = matching.all(|route| {
-                    route.collection == first.collection && route.workspace == first.workspace
-                });
+                let unambiguous = matching
+                    .all(|route| route.stack == first.stack && route.workspace == first.workspace);
                 if unambiguous {
                     return Some(first);
                 }
@@ -328,25 +364,24 @@ impl PersistedCollections {
         }
     }
 
-    /// Place configured collection names first in their configured order. Persisted names that
+    /// Place configured stack names first in their configured order. Persisted names that
     /// are no longer in config retain their relative order after them.
     pub fn reconcile_configured_names(&mut self, configured: &[String]) {
-        let saved = std::mem::take(&mut self.collections);
+        let saved = std::mem::take(&mut self.stacks);
         let mut ordered = Vec::with_capacity(saved.len() + configured.len());
         let mut consumed = vec![false; saved.len()];
         for name in configured {
-            if let Some(index) = saved.iter().enumerate().find_map(|(index, collection)| {
+            if let Some(index) = saved.iter().enumerate().find_map(|(index, stack)| {
                 (!consumed[index]
-                    && (collection.configured_origin.as_deref() == Some(name)
-                        || collection.name == *name))
+                    && (stack.configured_origin.as_deref() == Some(name) || stack.name == *name))
                     .then_some(index)
             }) {
                 consumed[index] = true;
-                let mut collection = saved[index].clone();
-                collection.configured_origin = Some(name.clone());
-                ordered.push(collection);
+                let mut stack = saved[index].clone();
+                stack.configured_origin = Some(name.clone());
+                ordered.push(stack);
             } else {
-                ordered.push(PersistedCollection {
+                ordered.push(PersistedStack {
                     name: name.clone(),
                     configured_origin: Some(name.clone()),
                     original_output: None,
@@ -358,28 +393,26 @@ impl PersistedCollections {
                 });
             }
         }
-        for (index, collection) in saved.into_iter().enumerate() {
+        for (index, stack) in saved.into_iter().enumerate() {
             if consumed[index] {
                 continue;
             }
-            // An unchanged config-only collection stops persisting when its declaration is
+            // An unchanged config-only stack stops persisting when its declaration is
             // removed. A runtime rename gives it an independent user-facing identity.
-            if collection
+            if stack
                 .configured_origin
                 .as_ref()
-                .is_some_and(|origin| collection.name == *origin && !configured.contains(origin))
+                .is_some_and(|origin| stack.name == *origin && !configured.contains(origin))
             {
                 continue;
             }
-            ordered.push(collection);
+            ordered.push(stack);
         }
-        let retained_names: std::collections::HashSet<_> = ordered
-            .iter()
-            .map(|collection| collection.name.as_str())
-            .collect();
+        let retained_names: std::collections::HashSet<_> =
+            ordered.iter().map(|stack| stack.name.as_str()).collect();
         self.window_routes
-            .retain(|route| retained_names.contains(route.collection.as_str()));
-        self.collections = ordered;
+            .retain(|route| retained_names.contains(route.stack.as_str()));
+        self.stacks = ordered;
     }
 
     /// Refresh assignments for currently mapped windows while preserving routes for apps that
@@ -409,9 +442,10 @@ impl PersistedCollections {
             let Some(first) = routes.first() else {
                 continue;
             };
-            if routes.iter().all(|route| {
-                route.collection == first.collection && route.workspace == first.workspace
-            }) {
+            if routes
+                .iter()
+                .all(|route| route.stack == first.stack && route.workspace == first.workspace)
+            {
                 self.upsert_window_route(first.clone());
             }
         }
@@ -420,50 +454,70 @@ impl PersistedCollections {
     /// Drop unsupported stacks and route keys, then keep a deterministic prefix that fits the
     /// versioned file-size bound. Live layout names are not changed by this persistence filter.
     pub(crate) fn fit_for_persistence(&mut self) {
-        let mut collections = std::mem::take(&mut self.collections);
-        collections.retain(PersistedCollection::fits_persistence_limits);
-        collections.truncate(MAX_COLLECTIONS);
+        let mut stacks = std::mem::take(&mut self.stacks);
+        stacks.retain(PersistedStack::fits_persistence_limits);
+        stacks.truncate(MAX_STACKS);
         let mut routes = std::mem::take(&mut self.window_routes);
         routes.retain(PersistedWindowRoute::fits_persistence_limits);
         routes.truncate(MAX_WINDOW_ROUTES);
 
         let mut fitted = Self {
             version: self.version,
-            collections: Vec::with_capacity(collections.len()),
+            stacks: Vec::with_capacity(stacks.len()),
             window_routes: Vec::with_capacity(routes.len()),
+            arrangements: Vec::new(),
             runtime_workspace_ids: std::mem::take(&mut self.runtime_workspace_ids),
         };
         let mut serialized_size =
             serde_json::to_vec(&fitted).map_or(usize::MAX, |bytes| bytes.len());
-        for collection in collections {
-            let entry_size =
-                serde_json::to_vec(&collection).map_or(usize::MAX, |bytes| bytes.len());
-            let additional = entry_size.saturating_add(usize::from(!fitted.collections.is_empty()));
+        for stack in stacks {
+            let entry_size = serde_json::to_vec(&stack).map_or(usize::MAX, |bytes| bytes.len());
+            let additional = entry_size.saturating_add(usize::from(!fitted.stacks.is_empty()));
             if serialized_size.saturating_add(additional) <= MAX_STATE_BYTES {
                 serialized_size += additional;
-                fitted.collections.push(collection);
+                fitted.stacks.push(stack);
             }
         }
 
-        let collection_indexes: HashMap<_, _> = fitted
-            .collections
+        for mut arrangement in std::mem::take(&mut self.arrangements) {
+            for screen in &mut arrangement.screens {
+                screen
+                    .stack
+                    .take_if(|name| !fitted.stacks.iter().any(|c| c.name == *name));
+            }
+            let entry_size =
+                serde_json::to_vec(&arrangement).map_or(usize::MAX, |bytes| bytes.len());
+            // The name of the field, which an empty list leaves out, fits in the 32 bytes.
+            let additional = entry_size.saturating_add(32);
+            if arrangement.fits_persistence_limits()
+                && serialized_size.saturating_add(additional) <= MAX_STATE_BYTES
+            {
+                serialized_size += additional;
+                fitted.arrangements.push(arrangement);
+            }
+        }
+        let excess = fitted.arrangements.len().saturating_sub(MAX_ARRANGEMENTS);
+        fitted.arrangements.drain(..excess);
+
+        let stack_indexes: HashMap<_, _> = fitted
+            .stacks
             .iter()
-            .map(|collection| (collection.name.as_str(), collection))
+            .map(|stack| (stack.name.as_str(), stack))
             .collect();
         fitted
             .runtime_workspace_ids
-            .retain(|(name, _), _| collection_indexes.contains_key(name.as_str()));
+            .retain(|(name, _), _| stack_indexes.contains_key(name.as_str()));
 
         for route in routes {
-            let Some(collection) = collection_indexes.get(route.collection.as_str()) else {
+            let Some(stack) = stack_indexes.get(route.stack.as_str()) else {
                 continue;
             };
             let workspace_exists = match &route.workspace {
-                PersistedWorkspaceRef::Name(name) => collection
+                PersistedWorkspaceRef::Name(name) => stack
                     .workspaces
                     .iter()
                     .any(|workspace| workspace.name.as_deref() == Some(name)),
-                PersistedWorkspaceRef::Ordinal(index) => *index < collection.workspaces.len(),
+                PersistedWorkspaceRef::Ordinal(index) => *index < stack.workspaces.len(),
             };
             if !workspace_exists {
                 continue;
@@ -482,43 +536,43 @@ impl PersistedCollections {
     /// Closed-window rules keep their unnamed target slot alive across the next restart.
     pub fn retain_routed_empty_workspaces(&mut self) {
         for route in &self.window_routes {
-            let Some(collection) = self
-                .collections
+            let Some(stack) = self
+                .stacks
                 .iter_mut()
-                .find(|collection| collection.name == route.collection)
+                .find(|stack| stack.name == route.stack)
             else {
                 continue;
             };
             let index = match &route.workspace {
-                PersistedWorkspaceRef::Name(name) => collection
+                PersistedWorkspaceRef::Name(name) => stack
                     .workspaces
                     .iter()
                     .position(|workspace| workspace.name.as_deref() == Some(name)),
                 PersistedWorkspaceRef::Ordinal(index) => Some(*index),
             };
-            if let Some(workspace) = index.and_then(|index| collection.workspaces.get_mut(index)) {
+            if let Some(workspace) = index.and_then(|index| stack.workspaces.get_mut(index)) {
                 workspace.retain_empty = true;
             }
         }
     }
 
-    /// Migrate old routes through stable in-process workspace IDs after collection or workspace
+    /// Migrate old routes through stable in-process workspace IDs after stack or workspace
     /// rename/reorder. Any route whose old target no longer exists is discarded.
     pub fn migrate_routes_to_runtime_locations(
         &mut self,
-        previous: &PersistedCollections,
+        previous: &PersistedStacks,
         current: &HashMap<WorkspaceId, (String, PersistedWorkspaceRef)>,
     ) {
         self.window_routes.retain_mut(|route| {
-            let Some(old_collection) = previous
-                .collections
+            let Some(old_stack) = previous
+                .stacks
                 .iter()
-                .find(|collection| collection.name == route.collection)
+                .find(|stack| stack.name == route.stack)
             else {
                 return false;
             };
             let old_ordinal = match &route.workspace {
-                PersistedWorkspaceRef::Name(name) => old_collection
+                PersistedWorkspaceRef::Name(name) => old_stack
                     .workspaces
                     .iter()
                     .position(|workspace| workspace.name.as_deref() == Some(name)),
@@ -527,29 +581,29 @@ impl PersistedCollections {
             let Some(workspace_id) = old_ordinal.and_then(|index| {
                 previous
                     .runtime_workspace_ids
-                    .get(&(route.collection.clone(), index))
+                    .get(&(route.stack.clone(), index))
                     .copied()
             }) else {
                 return false;
             };
-            let Some((collection, workspace)) = current.get(&workspace_id) else {
+            let Some((stack, workspace)) = current.get(&workspace_id) else {
                 return false;
             };
-            route.collection = collection.clone();
+            route.stack = stack.clone();
             route.workspace = workspace.clone();
             true
         });
         self.runtime_workspace_ids.clear();
-        for (workspace_id, (collection, workspace)) in current {
-            let Some(persisted_collection) = self
-                .collections
+        for (workspace_id, (stack, workspace)) in current {
+            let Some(persisted_stack) = self
+                .stacks
                 .iter()
-                .find(|candidate| candidate.name == *collection)
+                .find(|candidate| candidate.name == *stack)
             else {
                 continue;
             };
             let index = match workspace {
-                PersistedWorkspaceRef::Name(name) => persisted_collection
+                PersistedWorkspaceRef::Name(name) => persisted_stack
                     .workspaces
                     .iter()
                     .position(|saved| saved.name.as_deref() == Some(name)),
@@ -557,59 +611,49 @@ impl PersistedCollections {
             };
             if let Some(index) = index {
                 self.runtime_workspace_ids
-                    .insert((collection.clone(), index), *workspace_id);
+                    .insert((stack.clone(), index), *workspace_id);
             }
         }
     }
 
-    /// Keep historical window assignments attached when a collection is renamed.
+    /// Keep historical window assignments attached when a stack is renamed.
     #[cfg(test)]
-    pub fn rename_collection(&mut self, previous: &str, next: &str) -> bool {
+    pub fn rename_stack(&mut self, previous: &str, next: &str) -> bool {
         if previous == next {
-            return self
-                .collections
-                .iter()
-                .any(|collection| collection.name == previous);
+            return self.stacks.iter().any(|stack| stack.name == previous);
         }
         if next.is_empty()
-            || next.len() > MAX_COLLECTION_NAME_BYTES
-            || self
-                .collections
-                .iter()
-                .any(|collection| collection.name == next)
+            || next.len() > MAX_STACK_NAME_BYTES
+            || self.stacks.iter().any(|stack| stack.name == next)
         {
             return false;
         }
-        let Some(collection) = self.collections.iter_mut().find(|c| c.name == previous) else {
+        let Some(stack) = self.stacks.iter_mut().find(|c| c.name == previous) else {
             return false;
         };
-        collection.name = next.to_owned();
+        stack.name = next.to_owned();
         for route in &mut self.window_routes {
-            if route.collection == previous {
-                route.collection = next.to_owned();
+            if route.stack == previous {
+                route.stack = next.to_owned();
             }
         }
         true
     }
 
     /// Migrate a named workspace route before changing its name. When the workspace becomes
-    /// unnamed, preserve assignments by its collection-local ordinal instead.
+    /// unnamed, preserve assignments by its stack-local ordinal instead.
     #[cfg(test)]
     pub fn rename_workspace(
         &mut self,
-        collection_name: &str,
+        stack_name: &str,
         previous: &str,
         next: Option<&str>,
     ) -> bool {
-        let Some(collection) = self
-            .collections
-            .iter_mut()
-            .find(|c| c.name == collection_name)
-        else {
+        let Some(stack) = self.stacks.iter_mut().find(|c| c.name == stack_name) else {
             return false;
         };
         if next == Some(previous) {
-            return collection
+            return stack
                 .workspaces
                 .iter()
                 .any(|workspace| workspace.name.as_deref() == Some(previous));
@@ -617,14 +661,14 @@ impl PersistedCollections {
         if next.is_some_and(|name| {
             name.is_empty()
                 || name.len() > MAX_WORKSPACE_NAME_BYTES
-                || collection
+                || stack
                     .workspaces
                     .iter()
                     .any(|ws| ws.name.as_deref() == Some(name))
         }) {
             return false;
         }
-        let Some((index, workspace)) = collection
+        let Some((index, workspace)) = stack
             .workspaces
             .iter_mut()
             .enumerate()
@@ -634,7 +678,7 @@ impl PersistedCollections {
         };
         workspace.name = next.map(str::to_owned);
         for route in &mut self.window_routes {
-            if route.collection == collection_name
+            if route.stack == stack_name
                 && route.workspace == PersistedWorkspaceRef::Name(previous.to_owned())
             {
                 route.workspace = next.map_or(PersistedWorkspaceRef::Ordinal(index), |name| {
@@ -649,7 +693,14 @@ impl PersistedCollections {
         let Some(path) = state_path() else {
             return Ok(None);
         };
-        Self::load_from(&path)
+        if let Some(state) = Self::load_from(&path)? {
+            return Ok(Some(state));
+        }
+        // Until 2027 this compositor was called nacre-niri. Its file is only read, never changed.
+        let root = path.parent().and_then(Path::parent);
+        root.map_or(Ok(None), |root| {
+            Self::load_from(&root.join("nacre-niri/collections.json"))
+        })
     }
 
     pub fn load_from(path: &Path) -> Result<Option<Self>, PersistenceError> {
@@ -716,32 +767,29 @@ impl PersistedCollections {
 impl<W: super::LayoutElement> super::Layout<W> {
     /// Restore saved named stacks before outputs are added. Existing config workspaces are moved
     /// into their saved stack by name, while unnamed saved slots get fresh runtime IDs.
-    pub(crate) fn restore_persisted_collections(
-        &mut self,
-        state: &mut PersistedCollections,
-    ) -> bool {
-        if !self.options.layout.collections.enabled
+    pub(crate) fn restore_persisted_stacks(&mut self, state: &mut PersistedStacks) -> bool {
+        if !self.options.layout.stacks.enabled
             || self.monitors().next().is_some()
             || state.validate().is_err()
         {
             return false;
         }
         let mut prepared = state.clone();
-        prepared.reconcile_configured_names(&self.options.layout.collections.names);
+        prepared.reconcile_configured_names(&self.options.layout.stacks.names);
         prepared.runtime_workspace_ids.clear();
-        for saved in &prepared.collections {
-            let collection_id = self
-                .collections
-                .iter()
-                .find(|collection| {
-                    collection.name.as_deref() == Some(saved.name.as_str())
-                        || saved.configured_origin.as_ref().is_some_and(|origin| {
-                            collection.configured_name.as_ref() == Some(origin)
-                        })
-                        || collection.configured_name.as_ref() == Some(&saved.name)
-                })
-                .map(|collection| collection.id)
-                .unwrap_or_else(|| self.create_collection(Some(saved.name.clone())));
+        for saved in &prepared.stacks {
+            let stack_id =
+                self.stacks
+                    .iter()
+                    .find(|stack| {
+                        stack.name.as_deref() == Some(saved.name.as_str())
+                            || saved.configured_origin.as_ref().is_some_and(|origin| {
+                                stack.configured_name.as_ref() == Some(origin)
+                            })
+                            || stack.configured_name.as_ref() == Some(&saved.name)
+                    })
+                    .map(|stack| stack.id)
+                    .unwrap_or_else(|| self.create_stack(Some(saved.name.clone())));
             let mut restored = Vec::with_capacity(saved.workspaces.len());
             for (ordinal, workspace) in saved.workspaces.iter().enumerate() {
                 let restored_workspace = if let Some(name) = &workspace.name {
@@ -764,9 +812,9 @@ impl<W: super::LayoutElement> super::Layout<W> {
                     )
                 };
                 let mut restored_workspace = restored_workspace;
-                self.collection_pending_workspaces
+                self.stack_pending_workspaces
                     .retain(|pending| *pending != restored_workspace.id());
-                restored_workspace.set_collection_persistent(
+                restored_workspace.set_stack_persistent(
                     workspace.retain_empty || ordinal == saved.active_workspace,
                 );
                 restored.push(restored_workspace);
@@ -776,43 +824,86 @@ impl<W: super::LayoutElement> super::Layout<W> {
                     .runtime_workspace_ids
                     .insert((saved.name.clone(), ordinal), workspace.id());
             }
-            if let Some(collection) = self.collections.iter_mut().find(|c| c.id == collection_id) {
-                collection.name = Some(saved.name.clone());
-                collection.restored = true;
-                collection.configured_name = saved.configured_origin.clone();
-                collection.user_named = saved
+            if let Some(stack) = self.stacks.iter_mut().find(|c| c.id == stack_id) {
+                stack.name = Some(saved.name.clone());
+                stack.restored = true;
+                stack.configured_name = saved.configured_origin.clone();
+                stack.user_named = saved
                     .configured_origin
                     .as_ref()
                     .is_none_or(|origin| origin != &saved.name);
-                collection.persistent = collection.user_named
-                    || self.options.layout.collections.names.contains(&saved.name)
-                    || saved.configured_origin.as_ref().is_some_and(|origin| {
-                        self.options.layout.collections.names.contains(origin)
-                    });
+                stack.persistent = stack.user_named
+                    || self.options.layout.stacks.names.contains(&saved.name)
+                    || saved
+                        .configured_origin
+                        .as_ref()
+                        .is_some_and(|origin| self.options.layout.stacks.names.contains(origin));
                 if saved.original_output.is_some() {
-                    collection.original_output = saved.original_output.clone();
+                    stack.original_output = saved.original_output.clone();
                 }
-                collection.workspaces = restored;
-                collection.active_workspace = collection
+                stack.workspaces = restored;
+                stack.active_workspace = stack
                     .workspaces
                     .get(saved.active_workspace)
                     .map(|workspace| workspace.id());
             }
         }
         let order: HashMap<_, _> = prepared
-            .collections
+            .stacks
             .iter()
             .enumerate()
-            .map(|(index, collection)| (collection.name.clone(), index))
+            .map(|(index, stack)| (stack.name.clone(), index))
             .collect();
-        self.collections.sort_by_key(|collection| {
+        self.stacks.sort_by_key(|stack| {
             order
-                .get(&collection.name.clone().unwrap_or_default())
+                .get(&stack.name.clone().unwrap_or_default())
                 .copied()
                 .unwrap_or(usize::MAX)
         });
+        self.arrangements = prepared
+            .arrangements
+            .iter()
+            .map(|saved| Arrangement {
+                screens: saved
+                    .screens
+                    .iter()
+                    .map(|screen| {
+                        let stack = self
+                            .stacks
+                            .iter()
+                            .find(|c| c.name.is_some() && c.name == screen.stack)
+                            .map(|c| c.id);
+                        (OutputId::from_saved(screen.screen.clone()), stack)
+                    })
+                    .collect(),
+            })
+            .collect();
         *state = prepared;
         true
+    }
+
+    /// Every remembered set of screens, with the one in use now as the latest.
+    pub(crate) fn persisted_arrangements(&self) -> Vec<PersistedArrangement> {
+        let current = self.current_arrangement();
+        let outputs: Vec<_> = self.monitors().map(|m| m.output()).collect();
+        self.arrangements
+            .iter()
+            .filter(|arrangement| !arrangement.is_for(&outputs))
+            .chain(&current)
+            .map(|arrangement| PersistedArrangement {
+                screens: arrangement
+                    .screens
+                    .iter()
+                    .map(|(screen, stack)| PersistedScreen {
+                        screen: screen.as_str().to_owned(),
+                        stack: stack.and_then(|id| {
+                            let stack = self.stacks.iter().find(|c| c.id == id)?;
+                            stack.name.clone().filter(|_| stack.persistent)
+                        }),
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     fn take_workspace_by_name(&mut self, name: &str) -> Option<super::workspace::Workspace<W>> {
@@ -825,13 +916,13 @@ impl<W: super::LayoutElement> super::Layout<W> {
                 return Some(workspaces.remove(index));
             }
         }
-        for collection in &mut self.collections {
-            if let Some(index) = collection.workspaces.iter().position(|workspace| {
+        for stack in &mut self.stacks {
+            if let Some(index) = stack.workspaces.iter().position(|workspace| {
                 workspace
                     .name()
                     .is_some_and(|saved| saved.eq_ignore_ascii_case(name))
             }) {
-                return Some(collection.workspaces.remove(index));
+                return Some(stack.workspaces.remove(index));
             }
         }
         None
@@ -842,21 +933,24 @@ impl<W: super::LayoutElement> super::Layout<W> {
     pub(crate) fn persisted_fingerprint(&self) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
-        for collection in self.collections.iter().filter(|c| c.persistent) {
+        for monitor in self.monitors() {
+            (monitor.output_name(), monitor.stack_id).hash(&mut hasher);
+        }
+        for stack in self.stacks.iter().filter(|c| c.persistent) {
             (
-                collection.id,
-                &collection.name,
-                &collection.configured_name,
-                &collection.original_output,
-                self.collection_active_workspace(collection.id),
+                stack.id,
+                &stack.name,
+                &stack.configured_name,
+                &stack.original_output,
+                self.stack_active_workspace(stack.id),
             )
                 .hash(&mut hasher);
-            for workspace in self.collection_workspaces(collection.id) {
+            for workspace in self.stack_workspaces(stack.id) {
                 (
                     workspace.id(),
                     workspace.name(),
                     workspace.overview_revision(),
-                    workspace.collection_persistent(),
+                    workspace.stack_persistent(),
                 )
                     .hash(&mut hasher);
             }
@@ -864,16 +958,16 @@ impl<W: super::LayoutElement> super::Layout<W> {
         hasher.finish()
     }
 
-    /// Snapshot only persistent named collections; workspace vector order records unnamed slots.
-    pub(crate) fn persisted_collection_snapshot(&self) -> Vec<PersistedCollection> {
-        self.collections
+    /// Snapshot only persistent named stacks; workspace vector order records unnamed slots.
+    pub(crate) fn persisted_stack_snapshot(&self) -> Vec<PersistedStack> {
+        self.stacks
             .iter()
-            .filter(|collection| collection.persistent)
-            .filter_map(|collection| {
-                let name = collection.name.clone()?;
-                let active_id = self.collection_active_workspace(collection.id);
+            .filter(|stack| stack.persistent)
+            .filter_map(|stack| {
+                let name = stack.name.clone()?;
+                let active_id = self.stack_active_workspace(stack.id);
                 let workspaces_with_ids: Vec<_> = self
-                    .collection_workspaces(collection.id)
+                    .stack_workspaces(stack.id)
                     .filter(|workspace| {
                         workspace.has_windows_or_name() || Some(workspace.id()) == active_id
                     })
@@ -882,7 +976,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
                             workspace.id(),
                             PersistedWorkspace {
                                 name: workspace.name().cloned(),
-                                retain_empty: workspace.collection_persistent()
+                                retain_empty: workspace.stack_persistent()
                                     || workspace.has_windows()
                                     || Some(workspace.id()) == active_id,
                             },
@@ -899,10 +993,10 @@ impl<W: super::LayoutElement> super::Layout<W> {
                 let active_workspace = active_id
                     .and_then(|active| workspaces_with_ids.iter().position(|(id, _)| *id == active))
                     .unwrap_or(0);
-                Some(PersistedCollection {
+                Some(PersistedStack {
                     name,
-                    configured_origin: collection.configured_name.clone(),
-                    original_output: collection.original_output.clone(),
+                    configured_origin: stack.configured_name.clone(),
+                    original_output: stack.original_output.clone(),
                     workspaces,
                     active_workspace,
                 })
@@ -912,27 +1006,27 @@ impl<W: super::LayoutElement> super::Layout<W> {
 
     pub(crate) fn persisted_workspace_id(
         &self,
-        state: &PersistedCollections,
-        collection_name: &str,
+        state: &PersistedStacks,
+        stack_name: &str,
         workspace: &PersistedWorkspaceRef,
     ) -> Option<WorkspaceId> {
-        let collection = self
-            .collections
+        let stack = self
+            .stacks
             .iter()
-            .find(|collection| collection.name.as_deref() == Some(collection_name))?;
+            .find(|stack| stack.name.as_deref() == Some(stack_name))?;
         if let PersistedWorkspaceRef::Ordinal(index) = workspace {
             if let Some(id) = state
                 .runtime_workspace_ids
-                .get(&(collection_name.to_owned(), *index))
+                .get(&(stack_name.to_owned(), *index))
             {
                 return self
-                    .collection_workspaces(collection.id)
+                    .stack_workspaces(stack.id)
                     .any(|workspace| workspace.id() == *id)
                     .then_some(*id);
             }
         }
-        let active_id = self.collection_active_workspace(collection.id);
-        self.collection_workspaces(collection.id)
+        let active_id = self.stack_active_workspace(stack.id);
+        self.stack_workspaces(stack.id)
             .filter(|workspace| {
                 workspace.has_windows_or_name() || Some(workspace.id()) == active_id
             })
@@ -949,16 +1043,16 @@ impl<W: super::LayoutElement> super::Layout<W> {
         &self,
         workspace_id: super::workspace::WorkspaceId,
     ) -> Option<(String, PersistedWorkspaceRef)> {
-        for collection in &self.collections {
-            let Some(name) = &collection.name else {
+        for stack in &self.stacks {
+            let Some(name) = &stack.name else {
                 continue;
             };
-            if !collection.persistent {
+            if !stack.persistent {
                 continue;
             }
-            let active_id = self.collection_active_workspace(collection.id);
+            let active_id = self.stack_active_workspace(stack.id);
             if let Some((index, workspace)) = self
-                .collection_workspaces(collection.id)
+                .stack_workspaces(stack.id)
                 .filter(|workspace| {
                     workspace.has_windows_or_name() || Some(workspace.id()) == active_id
                 })
@@ -979,17 +1073,13 @@ impl<W: super::LayoutElement> super::Layout<W> {
         &self,
     ) -> HashMap<WorkspaceId, (String, PersistedWorkspaceRef)> {
         let mut locations = HashMap::new();
-        for collection in self
-            .collections
-            .iter()
-            .filter(|collection| collection.persistent)
-        {
-            let Some(name) = &collection.name else {
+        for stack in self.stacks.iter().filter(|stack| stack.persistent) {
+            let Some(name) = &stack.name else {
                 continue;
             };
-            let active_id = self.collection_active_workspace(collection.id);
+            let active_id = self.stack_active_workspace(stack.id);
             for (ordinal, workspace) in self
-                .collection_workspaces(collection.id)
+                .stack_workspaces(stack.id)
                 .filter(|workspace| {
                     workspace.has_windows_or_name() || Some(workspace.id()) == active_id
                 })
@@ -1008,15 +1098,15 @@ impl<W: super::LayoutElement> super::Layout<W> {
     /// Refresh process-local ordinal IDs after a layout snapshot has changed. Output-local empty
     /// placeholders are excluded exactly as they are from the persisted stack.
     #[cfg(test)]
-    pub(crate) fn refresh_persisted_workspace_ids(&self, state: &mut PersistedCollections) {
+    pub(crate) fn refresh_persisted_workspace_ids(&self, state: &mut PersistedStacks) {
         state.runtime_workspace_ids.clear();
-        for collection in self.collections.iter().filter(|c| c.persistent) {
-            let Some(name) = &collection.name else {
+        for stack in self.stacks.iter().filter(|c| c.persistent) {
+            let Some(name) = &stack.name else {
                 continue;
             };
-            let active_id = self.collection_active_workspace(collection.id);
+            let active_id = self.stack_active_workspace(stack.id);
             for (ordinal, workspace) in self
-                .collection_workspaces(collection.id)
+                .stack_workspaces(stack.id)
                 .filter(|workspace| {
                     workspace.has_windows_or_name() || Some(workspace.id()) == active_id
                 })
@@ -1031,12 +1121,12 @@ impl<W: super::LayoutElement> super::Layout<W> {
 
     /// Once a slot has been committed to disk, retain it after its last window closes so the
     /// historical route and ordinal still refer to the same workspace.
-    pub(crate) fn retain_persisted_workspace_slots(&mut self, state: &PersistedCollections) {
+    pub(crate) fn retain_persisted_workspace_slots(&mut self, state: &PersistedStacks) {
         let workspace_ids: Vec<_> = state
-            .collections
+            .stacks
             .iter()
-            .flat_map(|collection| {
-                collection
+            .flat_map(|stack| {
+                stack
                     .workspaces
                     .iter()
                     .enumerate()
@@ -1044,15 +1134,15 @@ impl<W: super::LayoutElement> super::Layout<W> {
                     .filter_map(|(ordinal, _)| {
                         state
                             .runtime_workspace_ids
-                            .get(&(collection.name.clone(), ordinal))
+                            .get(&(stack.name.clone(), ordinal))
                             .copied()
                     })
             })
             .collect();
         for id in workspace_ids {
-            for collection in &mut self.collections {
-                if let Some(workspace) = collection.workspaces.iter_mut().find(|ws| ws.id() == id) {
-                    workspace.set_collection_persistent(true);
+            for stack in &mut self.stacks {
+                if let Some(workspace) = stack.workspaces.iter_mut().find(|ws| ws.id() == id) {
+                    workspace.set_stack_persistent(true);
                 }
             }
             match &mut self.monitor_set {
@@ -1061,13 +1151,13 @@ impl<W: super::LayoutElement> super::Layout<W> {
                         if let Some(workspace) =
                             monitor.workspaces.iter_mut().find(|ws| ws.id() == id)
                         {
-                            workspace.set_collection_persistent(true);
+                            workspace.set_stack_persistent(true);
                         }
                     }
                 }
                 super::MonitorSet::NoOutputs { workspaces } => {
                     if let Some(workspace) = workspaces.iter_mut().find(|ws| ws.id() == id) {
-                        workspace.set_collection_persistent(true);
+                        workspace.set_stack_persistent(true);
                     }
                 }
             }
@@ -1085,8 +1175,7 @@ fn state_path() -> Option<PathBuf> {
                 .map(PathBuf::from)
                 .map(|home| home.join(".local/state"))
         })?;
-    root.is_absolute()
-        .then(|| root.join("nacre-niri/collections.json"))
+    root.is_absolute().then(|| root.join("lamella/stacks.json"))
 }
 
 fn temporary_path(path: &Path) -> PathBuf {
@@ -1094,7 +1183,7 @@ fn temporary_path(path: &Path) -> PathBuf {
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("collections.json");
+        .unwrap_or("stacks.json");
     path.with_file_name(format!(
         ".{file_name}.{}.{}.tmp",
         std::process::id(),
@@ -1118,7 +1207,7 @@ fn create_temp(path: &Path) -> Result<(PathBuf, File), PersistenceError> {
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        "could not allocate a unique collection-state temporary file",
+        "could not allocate a unique stack-state temporary file",
     )
     .into())
 }
@@ -1153,10 +1242,10 @@ mod tests {
         Ok(TestDirectory(path))
     }
 
-    fn sample_state() -> PersistedCollections {
-        PersistedCollections {
+    fn sample_state() -> PersistedStacks {
+        PersistedStacks {
             version: STATE_VERSION,
-            collections: vec![PersistedCollection {
+            stacks: vec![PersistedStack {
                 name: "work".into(),
                 configured_origin: Some("work".into()),
                 original_output: Some("DP-1".into()),
@@ -1175,9 +1264,10 @@ mod tests {
             window_routes: vec![PersistedWindowRoute {
                 app_id: Some("org.example.Editor".into()),
                 title: Some("Review".into()),
-                collection: "work".into(),
+                stack: "work".into(),
                 workspace: PersistedWorkspaceRef::Name("editor".into()),
             }],
+            arrangements: Vec::new(),
             runtime_workspace_ids: HashMap::new(),
         }
     }
@@ -1185,13 +1275,13 @@ mod tests {
     #[test]
     fn versioned_state_round_trips_order_names_and_active_workspace() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("collections.json");
+        let path = dir.path().join("stacks.json");
         let mut state = sample_state();
         state
             .runtime_workspace_ids
             .insert(("work".into(), 1), WorkspaceId::specific(77));
         state.save_atomic_to(&path).unwrap();
-        let loaded = PersistedCollections::load_from(&path).unwrap().unwrap();
+        let loaded = PersistedStacks::load_from(&path).unwrap().unwrap();
         assert!(loaded.runtime_workspace_ids.is_empty());
         state.runtime_workspace_ids.clear();
         assert_eq!(Some(loaded), Some(state));
@@ -1211,32 +1301,32 @@ mod tests {
     #[test]
     fn oversized_live_rules_and_stacks_do_not_block_other_desk_state() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("collections.json");
+        let path = dir.path().join("stacks.json");
         let mut state = sample_state();
         let original_routes = state.window_routes.clone();
 
         state.upsert_window_route(PersistedWindowRoute {
             app_id: Some("a".repeat(MAX_APP_ID_BYTES + 1)),
             title: None,
-            collection: "work".into(),
+            stack: "work".into(),
             workspace: PersistedWorkspaceRef::Name("editor".into()),
         });
         state.upsert_window_route(PersistedWindowRoute {
             app_id: Some("org.example.Editor".into()),
             title: Some("t".repeat(MAX_TITLE_BYTES + 1)),
-            collection: "work".into(),
+            stack: "work".into(),
             workspace: PersistedWorkspaceRef::Name("editor".into()),
         });
         state.replace_live_routes(vec![PersistedWindowRoute {
             app_id: Some("org.example.Editor".into()),
             title: Some("t".repeat(MAX_TITLE_BYTES + 1)),
-            collection: "work".into(),
+            stack: "work".into(),
             workspace: PersistedWorkspaceRef::Name("editor".into()),
         }]);
         assert_eq!(state.window_routes, original_routes);
 
-        state.collections.push(PersistedCollection {
-            name: "d".repeat(MAX_COLLECTION_NAME_BYTES + 1),
+        state.stacks.push(PersistedStack {
+            name: "d".repeat(MAX_STACK_NAME_BYTES + 1),
             configured_origin: None,
             original_output: None,
             workspaces: vec![PersistedWorkspace {
@@ -1245,7 +1335,7 @@ mod tests {
             }],
             active_workspace: 0,
         });
-        state.collections.push(PersistedCollection {
+        state.stacks.push(PersistedStack {
             name: "workspace-limit".into(),
             configured_origin: None,
             original_output: None,
@@ -1259,13 +1349,13 @@ mod tests {
             PersistedWindowRoute {
                 app_id: Some("org.example.LongDesk".into()),
                 title: None,
-                collection: "d".repeat(MAX_COLLECTION_NAME_BYTES + 1),
+                stack: "d".repeat(MAX_STACK_NAME_BYTES + 1),
                 workspace: PersistedWorkspaceRef::Ordinal(0),
             },
             PersistedWindowRoute {
                 app_id: Some("org.example.LongWorkspace".into()),
                 title: None,
-                collection: "workspace-limit".into(),
+                stack: "workspace-limit".into(),
                 workspace: PersistedWorkspaceRef::Ordinal(0),
             },
         ]);
@@ -1273,31 +1363,31 @@ mod tests {
         state.fit_for_persistence();
         assert_eq!(
             state
-                .collections
+                .stacks
                 .iter()
-                .map(|collection| collection.name.as_str())
+                .map(|stack| stack.name.as_str())
                 .collect::<Vec<_>>(),
             ["work"]
         );
         assert_eq!(state.window_routes, original_routes);
         assert!(state.validate().is_ok());
         state.save_atomic_to(&path).unwrap();
-        assert_eq!(PersistedCollections::load_from(&path).unwrap(), Some(state));
+        assert_eq!(PersistedStacks::load_from(&path).unwrap(), Some(state));
     }
 
     #[test]
     fn fitting_many_valid_stacks_keeps_the_serialized_state_under_the_file_limit() {
-        let mut state = PersistedCollections::empty();
+        let mut state = PersistedStacks::empty();
         let suffix = "x".repeat(220);
-        for collection_idx in 0..100 {
-            let workspaces = (0..MAX_WORKSPACES_PER_COLLECTION)
+        for stack_idx in 0..100 {
+            let workspaces = (0..MAX_WORKSPACES_PER_STACK)
                 .map(|workspace_idx| PersistedWorkspace {
-                    name: Some(format!("desk{collection_idx}-ws{workspace_idx}-{suffix}")),
+                    name: Some(format!("stack{stack_idx}-ws{workspace_idx}-{suffix}")),
                     retain_empty: false,
                 })
                 .collect();
-            state.collections.push(PersistedCollection {
-                name: format!("desk{collection_idx}"),
+            state.stacks.push(PersistedStack {
+                name: format!("stack{stack_idx}"),
                 configured_origin: None,
                 original_output: None,
                 workspaces,
@@ -1306,7 +1396,7 @@ mod tests {
         }
 
         state.fit_for_persistence();
-        assert!(state.collections.len() < 100);
+        assert!(state.stacks.len() < 100);
         assert!(state.validate().is_ok());
         assert!(serde_json::to_vec(&state).unwrap().len() <= MAX_STATE_BYTES);
     }
@@ -1317,14 +1407,14 @@ mod tests {
         state.window_routes.push(PersistedWindowRoute {
             app_id: Some("org.example.Editor".into()),
             title: None,
-            collection: "personal".into(),
+            stack: "personal".into(),
             workspace: PersistedWorkspaceRef::Ordinal(0),
         });
         assert_eq!(
             state
                 .route_for_window(Some("org.example.Editor"), Some("Review"))
                 .unwrap()
-                .collection,
+                .stack,
             "work"
         );
         assert!(state
@@ -1342,17 +1432,17 @@ mod tests {
         state.window_routes.push(PersistedWindowRoute {
             app_id: Some("org.example.Editor".into()),
             title: Some("Planning".into()),
-            collection: "work".into(),
+            stack: "work".into(),
             workspace: PersistedWorkspaceRef::Name("editor".into()),
         });
         assert_eq!(
             state
                 .route_for_window(Some("org.example.Editor"), Some("Welcome"))
                 .unwrap()
-                .collection,
+                .stack,
             "work"
         );
-        state.window_routes[1].collection = "personal".into();
+        state.window_routes[1].stack = "personal".into();
         assert!(state
             .route_for_window(Some("org.example.Editor"), Some("Welcome"))
             .is_none());
@@ -1364,20 +1454,20 @@ mod tests {
         state.upsert_window_route(PersistedWindowRoute {
             app_id: Some("org.example.Closed".into()),
             title: Some("Closed".into()),
-            collection: "work".into(),
+            stack: "work".into(),
             workspace: PersistedWorkspaceRef::Ordinal(1),
         });
         state.replace_live_routes(vec![
             PersistedWindowRoute {
                 app_id: Some("org.example.Editor".into()),
                 title: Some("Review".into()),
-                collection: "work".into(),
+                stack: "work".into(),
                 workspace: PersistedWorkspaceRef::Name("editor".into()),
             },
             PersistedWindowRoute {
                 app_id: Some("org.example.Editor".into()),
                 title: Some("Review".into()),
-                collection: "personal".into(),
+                stack: "personal".into(),
                 workspace: PersistedWorkspaceRef::Ordinal(0),
             },
         ]);
@@ -1390,12 +1480,12 @@ mod tests {
     }
 
     #[test]
-    fn collection_and_workspace_renames_migrate_closed_window_routes() {
+    fn stack_and_workspace_renames_migrate_closed_window_routes() {
         let mut state = sample_state();
-        assert!(state.rename_collection("work", "studio"));
+        assert!(state.rename_stack("work", "studio"));
         assert!(state.rename_workspace("studio", "editor", Some("code")));
         let route = &state.window_routes[0];
-        assert_eq!(route.collection, "studio");
+        assert_eq!(route.stack, "studio");
         assert_eq!(route.workspace, PersistedWorkspaceRef::Name("code".into()));
         assert_eq!(
             state.route_for_window(Some("org.example.Editor"), Some("Review")),
@@ -1404,40 +1494,37 @@ mod tests {
     }
 
     #[test]
-    fn configured_origin_coalesces_a_runtime_renamed_collection_without_resetting_name() {
+    fn configured_origin_coalesces_a_runtime_renamed_stack_without_resetting_name() {
         let mut state = sample_state();
-        assert!(state.rename_collection("work", "research"));
+        assert!(state.rename_stack("work", "research"));
         state.reconcile_configured_names(&["work".into()]);
-        assert_eq!(state.collections.len(), 1);
-        assert_eq!(state.collections[0].name, "research");
-        assert_eq!(
-            state.collections[0].configured_origin.as_deref(),
-            Some("work")
-        );
+        assert_eq!(state.stacks.len(), 1);
+        assert_eq!(state.stacks[0].name, "research");
+        assert_eq!(state.stacks[0].configured_origin.as_deref(), Some("work"));
     }
 
     #[test]
     fn removing_config_drops_unchanged_origin_but_keeps_a_runtime_renamed_desk() {
         let mut unchanged = sample_state();
         unchanged.reconcile_configured_names(&[]);
-        assert!(unchanged.collections.is_empty());
+        assert!(unchanged.stacks.is_empty());
         assert!(unchanged.window_routes.is_empty());
 
         let mut renamed = sample_state();
-        assert!(renamed.rename_collection("work", "research"));
+        assert!(renamed.rename_stack("work", "research"));
         renamed.reconcile_configured_names(&[]);
-        assert_eq!(renamed.collections.len(), 1);
-        assert_eq!(renamed.collections[0].name, "research");
-        assert_eq!(renamed.window_routes[0].collection, "research");
+        assert_eq!(renamed.stacks.len(), 1);
+        assert_eq!(renamed.stacks[0].name, "research");
+        assert_eq!(renamed.window_routes[0].stack, "research");
     }
 
     #[test]
     fn oversized_invalid_and_unknown_version_state_is_rejected() {
         let dir = tempdir().unwrap();
-        let path = dir.path().join("collections.json");
+        let path = dir.path().join("stacks.json");
         fs::write(&path, vec![b' '; MAX_STATE_BYTES + 1]).unwrap();
         assert!(matches!(
-            PersistedCollections::load_from(&path),
+            PersistedStacks::load_from(&path),
             Err(PersistenceError::TooLarge)
         ));
         let mut state = sample_state();
@@ -1447,11 +1534,11 @@ mod tests {
             Err(PersistenceError::UnsupportedVersion(_))
         ));
         let mut bad = sample_state();
-        bad.collections[0].active_workspace = usize::MAX;
+        bad.stacks[0].active_workspace = usize::MAX;
         assert!(matches!(bad.validate(), Err(PersistenceError::Invalid(_))));
 
         let mut duplicate_workspace = sample_state();
-        duplicate_workspace.collections.push(PersistedCollection {
+        duplicate_workspace.stacks.push(PersistedStack {
             name: "personal".into(),
             configured_origin: None,
             original_output: None,
@@ -1466,11 +1553,7 @@ mod tests {
             Err(PersistenceError::Invalid("duplicate workspace name"))
         ));
 
-        fs::write(
-            &path,
-            br#"{"version":99,"collections":[],"window_routes":[]}"#,
-        )
-        .unwrap();
+        fs::write(&path, br#"{"version":99,"stacks":[],"window_routes":[]}"#).unwrap();
         let valid = sample_state();
         assert!(matches!(
             valid.save_atomic_to(&path),
@@ -1481,5 +1564,29 @@ mod tests {
                 ["version"],
             99
         );
+    }
+
+    #[test]
+    fn state_saved_before_stacks_were_called_stacks_still_loads() {
+        let state: PersistedStacks = serde_json::from_str(
+            r#"{
+                "version": 1,
+                "collections": [{
+                    "name": "Work", "configured_origin": null, "original_output": null,
+                    "workspaces": [{"name": null, "retain_empty": true}],
+                    "active_workspace": 0
+                }],
+                "window_routes": [{
+                    "app_id": "kitty", "title": "Notes", "collection": "Work",
+                    "workspace": {"kind": "ordinal", "value": 0}
+                }]
+            }"#,
+        )
+        .unwrap();
+        state.validate().unwrap();
+        assert_eq!(state.stacks[0].name, "Work");
+        assert_eq!(state.window_routes[0].stack, "Work");
+        let saved = serde_json::to_string(&state).unwrap();
+        assert!(!saved.contains("collection"));
     }
 }

@@ -3,8 +3,8 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::client::ClientId;
 use super::Fixture;
-use crate::layout::collection_persistence::{
-    PersistedCollection, PersistedCollections, PersistedWindowRoute, PersistedWorkspace,
+use crate::layout::stack_persistence::{
+    PersistedStack, PersistedStacks, PersistedWindowRoute, PersistedWorkspace,
     PersistedWorkspaceRef,
 };
 use crate::layout::workspace::WorkspaceId;
@@ -56,10 +56,10 @@ fn remembered_hidden_workspace_routes_apply_unless_config_has_explicit_placement
     let config = Config::parse_mem(
         r#"
 layout {
-    collections {
+    stacks {
         on
-        collection "work" {}
-        collection "explicit" {}
+        stack "work" {}
+        stack "explicit" {}
     }
 }
 workspace "configured" {}
@@ -76,8 +76,8 @@ window-rule {
     .unwrap();
     let mut fixture = Fixture::with_config(config);
 
-    let mut state = PersistedCollections::empty();
-    state.collections.push(PersistedCollection {
+    let mut state = PersistedStacks::empty();
+    state.stacks.push(PersistedStack {
         name: "hidden".into(),
         configured_origin: None,
         original_output: None,
@@ -97,26 +97,26 @@ window-rule {
         PersistedWindowRoute {
             app_id: Some("org.example.Remembered".into()),
             title: Some("Remembered".into()),
-            collection: "hidden".into(),
+            stack: "hidden".into(),
             workspace: PersistedWorkspaceRef::Ordinal(1),
         },
         PersistedWindowRoute {
             app_id: Some("org.example.Explicit".into()),
             title: Some("Explicit".into()),
-            collection: "hidden".into(),
+            stack: "hidden".into(),
             workspace: PersistedWorkspaceRef::Ordinal(0),
         },
         PersistedWindowRoute {
             app_id: Some("org.example.Output".into()),
             title: Some("Output".into()),
-            collection: "hidden".into(),
+            stack: "hidden".into(),
             workspace: PersistedWorkspaceRef::Ordinal(0),
         },
     ];
     {
         let niri = fixture.niri();
-        assert!(niri.layout.restore_persisted_collections(&mut state));
-        niri.collection_persistence = Some(state.clone());
+        assert!(niri.layout.restore_persisted_stacks(&mut state));
+        niri.stack_persistence = Some(state.clone());
     }
     fixture.add_output(1, (1280, 720));
     fixture.add_output(2, (1280, 720));
@@ -127,11 +127,7 @@ window-rule {
     let remembered_workspace = fixture
         .niri()
         .layout
-        .persisted_workspace_id(
-            &state,
-            &remembered_route.collection,
-            &remembered_route.workspace,
-        )
+        .persisted_workspace_id(&state, &remembered_route.stack, &remembered_route.workspace)
         .unwrap();
     mapped_window(&mut fixture, "org.example.Remembered", "Remembered");
     let (remembered_output, remembered_target) =
@@ -155,10 +151,10 @@ window-rule {
     assert_eq!(explicit_output.as_deref(), Some("headless-2"));
     assert_ne!(explicit_output_workspace, Some(remembered_workspace));
 
-    fixture.niri().persist_collection_state();
+    fixture.niri().persist_stack_state();
     let persisted = fixture
         .niri()
-        .collection_persistence
+        .stack_persistence
         .as_ref()
         .expect("in-memory persistence remains active in the fixture");
     assert!(persisted
@@ -174,13 +170,13 @@ window-rule {
 
 #[test]
 fn persistence_timer_arms_only_on_change() {
-    // Collections are on by default; a running open animation would move the workspace
+    // Stacks are on by default; a running open animation would move the workspace
     // revision on every refresh.
     let mut config = Config::default();
     config.animations.off = true;
     let mut fixture = Fixture::with_config(config);
-    let mut state = PersistedCollections::empty();
-    state.collections.push(PersistedCollection {
+    let mut state = PersistedStacks::empty();
+    state.stacks.push(PersistedStack {
         name: "kept".into(),
         configured_origin: None,
         original_output: None,
@@ -192,8 +188,8 @@ fn persistence_timer_arms_only_on_change() {
     });
     {
         let niri = fixture.niri();
-        assert!(niri.layout.restore_persisted_collections(&mut state));
-        niri.collection_persistence = Some(state);
+        assert!(niri.layout.restore_persisted_stacks(&mut state));
+        niri.stack_persistence = Some(state);
     }
     fixture.add_output(1, (1280, 720));
     let (client, surface) = mapped_window(&mut fixture, "org.example.Kept", "Kept");
@@ -201,7 +197,7 @@ fn persistence_timer_arms_only_on_change() {
     // Returns whether the one-shot save timer was armed, and disarms it.
     let disarm = |fixture: &mut Fixture| {
         let niri = fixture.niri();
-        let token = niri.collection_persist_timer.take();
+        let token = niri.stack_persist_timer.take();
         if let Some(token) = token {
             niri.event_loop.remove(token);
         }

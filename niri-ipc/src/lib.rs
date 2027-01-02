@@ -80,8 +80,8 @@ pub enum Request {
     Outputs,
     /// Request information about workspaces.
     Workspaces,
-    /// Request information about workspace collections.
-    Collections,
+    /// Request information about stacks.
+    Stacks,
     /// Request information about open windows.
     Windows,
     /// Request information about layer-shell surfaces.
@@ -128,8 +128,8 @@ pub enum Request {
     EventStream,
     /// Start an event stream that includes overview preview hover changes.
     NacreOverviewHoverStream,
-    /// Start an event stream including overview hover, collection and keyboard lock events.
-    NacreOverviewHoverStreamWithCollections,
+    /// Start an event stream including overview hover, stack and keyboard lock events.
+    NacreOverviewHoverStreamWithStacks,
     /// Start a regular event stream that opts in to native screen-edge trigger events.
     ///
     /// The initial standard state snapshot is sent first. `EdgeTriggered` and `EdgeLeft` events
@@ -148,12 +148,12 @@ pub enum Request {
         /// Output name; `None` means the focused output.
         output: Option<String>,
     },
-    /// Start an event stream including Nacre-Niri workspace collection and keyboard lock events.
+    /// Start an event stream including Lamella workspace stack and keyboard lock events.
     ///
     /// Use this extension when communicating with a compositor that supports it. The standard
     /// [`EventStream`][Request::EventStream] remains compatible with clients that do not know
-    /// about workspace collections.
-    EventStreamWithCollections,
+    /// about stacks.
+    EventStreamWithStacks,
     /// Respond with an error (for testing error handling).
     ReturnError,
     /// Request information about the overview.
@@ -193,8 +193,8 @@ pub enum Response {
     Outputs(HashMap<String, Output>),
     /// Information about workspaces.
     Workspaces(Vec<Workspace>),
-    /// Information about workspace collections.
-    Collections(Vec<Collection>),
+    /// Information about stacks.
+    Stacks(Vec<Stack>),
     /// Information about open windows.
     Windows(Vec<Window>),
     /// Information about layer-shell surfaces.
@@ -219,12 +219,12 @@ pub enum Response {
     Casts(Vec<Cast>),
 }
 
-/// Capabilities implemented by this nacre-niri instance and enabled in its config.
+/// Capabilities implemented by this lamella instance and enabled in its config.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 pub struct NacreCapabilities {
-    /// Workspace collections and their native IPC are available.
-    pub workspace_collections: bool,
+    /// Stacks and their native IPC are available.
+    pub workspace_stacks: bool,
     /// Continuous proportional X11 width enforcement is available.
     pub proportional_x11_widths: bool,
     /// Pointer hover metadata for overview previews is enabled.
@@ -232,7 +232,7 @@ pub struct NacreCapabilities {
     /// Scratchpad actions and hidden-window state are available.
     #[serde(default)]
     pub scratchpad: bool,
-    /// Pinning floating windows across workspace and collection switches is available.
+    /// Pinning floating windows across workspace and stack switches is available.
     #[serde(default)]
     pub window_pinning: bool,
     /// Native screen-edge triggers are enabled.
@@ -256,10 +256,10 @@ pub struct NacreCapabilities {
     /// Shake cursor enlargement is implemented by this compositor build.
     #[serde(default)]
     pub cursor_shake: bool,
-    /// Event streams that include collection events carry [`Event::KeyboardLockStateChanged`].
+    /// Event streams that include stack events carry [`Event::KeyboardLockStateChanged`].
     #[serde(default)]
     pub keyboard_lock_state: bool,
-    /// Inner monitor edges hold the pointer for edge triggers (`inner-edge-push`), and collection
+    /// Inner monitor edges hold the pointer for edge triggers (`inner-edge-push`), and stack
     /// streams carry [`Event::OutputNeighboursChanged`].
     #[serde(default)]
     pub inner_edge_push: bool,
@@ -441,11 +441,16 @@ pub enum Action {
     SwapWorkspaceWithMonitorNext {},
     /// Atomically swap the focused workspace with the previous monitor's focused workspace.
     SwapWorkspaceWithMonitorPrevious {},
-    /// Rotate workspace sets to the next monitor while preserving physical collection identities.
-    RotateWorkspaceSetsNext {},
-    /// Rotate workspace sets to the previous monitor while preserving physical collection
-    /// identities.
-    RotateWorkspaceSetsPrevious {},
+    /// Move every stack that is on a screen to the next screen. Hidden stacks stay hidden.
+    RotateStacksNext {},
+    /// Move every stack that is on a screen to the previous screen. Hidden stacks stay hidden.
+    RotateStacksPrevious {},
+    /// Trade stacks with the next screen; the focus stays on this one.
+    SwapStackWithMonitorNext {},
+    /// Trade stacks with the previous screen; the focus stays on this one.
+    SwapStackWithMonitorPrevious {},
+    /// Undo moving the stacks back to their screens after plugging in a screen.
+    UndoStackRestore {},
     /// Toggle fullscreen on a window.
     #[cfg_attr(
         feature = "clap",
@@ -634,38 +639,38 @@ pub enum Action {
     },
     /// Focus the previous workspace.
     FocusWorkspacePrevious {},
-    /// Focus the next collection.
-    FocusCollectionNext {},
-    /// Focus the previous collection.
-    FocusCollectionPrevious {},
-    /// Focus a collection by index or name.
-    FocusCollection {
-        /// Index or name of the collection to focus.
+    /// Focus the next stack.
+    FocusStackNext {},
+    /// Focus the previous stack.
+    FocusStackPrevious {},
+    /// Focus a stack by index or name.
+    FocusStack {
+        /// Index or name of the stack to focus.
         #[cfg_attr(feature = "clap", arg())]
         reference: WorkspaceReferenceArg,
     },
-    /// Create a collection with an optional name.
-    CreateCollection {
-        /// Optional name for the new collection.
+    /// Create a stack with an optional name.
+    CreateStack {
+        /// Optional name for the new stack.
         #[cfg_attr(feature = "clap", arg())]
         name: Option<String>,
     },
-    /// Set or clear a collection's user-visible name.
-    SetCollectionName {
-        /// Index, name, or stable ID of the collection to rename.
+    /// Set or clear a stack's user-visible name.
+    SetStackName {
+        /// Index, name, or stable ID of the stack to rename.
         #[cfg_attr(feature = "clap", arg())]
         reference: WorkspaceReferenceArg,
         /// New name, or `None` to clear the name.
         #[cfg_attr(feature = "clap", arg())]
         name: Option<String>,
     },
-    /// Move the focused window to the next collection.
-    MoveWindowToCollectionNext {},
-    /// Move the focused window to the previous collection.
-    MoveWindowToCollectionPrevious {},
-    /// Move the focused window to a collection by index or name.
-    MoveWindowToCollection {
-        /// Index or name of the collection to move the focused window to.
+    /// Move the focused window to the next stack.
+    MoveWindowToStackNext {},
+    /// Move the focused window to the previous stack.
+    MoveWindowToStackPrevious {},
+    /// Move the focused window to a stack by index or name.
+    MoveWindowToStack {
+        /// Index or name of the stack to move the focused window to.
         #[cfg_attr(feature = "clap", arg())]
         reference: WorkspaceReferenceArg,
     },
@@ -1115,11 +1120,11 @@ pub enum Action {
         #[cfg_attr(feature = "clap", arg(long))]
         session_id: u64,
     },
-    /// Toggle (open/close) the Overview zoomed out to all collections.
-    ToggleCollectionsView {},
-    /// Delete a collection, moving its windows to a neighbouring one.
-    RemoveCollection {
-        /// Index, name, or stable ID of the collection to delete; the focused one by default.
+    /// Toggle (open/close) the Overview zoomed out to all stacks.
+    ToggleStacksView {},
+    /// Delete a stack, moving its windows to a neighbouring one.
+    RemoveStack {
+        /// Index, name, or stable ID of the stack to delete; the focused one by default.
         #[cfg_attr(feature = "clap", arg())]
         reference: Option<WorkspaceReferenceArg>,
     },
@@ -1667,16 +1672,16 @@ pub struct Workspace {
 /// A persistent stack of workspaces.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
-pub struct Collection {
-    /// Stable identifier for this collection.
+pub struct Stack {
+    /// Stable identifier for this stack.
     pub id: u64,
-    /// One-based position in the collection list.
+    /// One-based position in the stack list.
     pub idx: usize,
     /// Optional configured or user-assigned name.
     pub name: Option<String>,
-    /// Name of the output showing this collection, or `None` when detached.
+    /// Name of the output showing this stack, or `None` when detached.
     pub output: Option<String>,
-    /// Whether this collection is active on its output.
+    /// Whether this stack is active on its output.
     pub is_active: bool,
     /// Workspace ids in their display order.
     pub workspace_ids: Vec<u64>,
@@ -1816,14 +1821,14 @@ pub enum Event {
         /// workspaces are missing from here, then they were deleted.
         workspaces: Vec<Workspace>,
     },
-    /// The collection configuration changed; this replaces the previous collection state.
-    CollectionsChanged {
-        /// Complete replacement collection state.
-        collections: Vec<Collection>,
+    /// The stack configuration changed; this replaces the previous stack state.
+    StacksChanged {
+        /// Complete replacement stack state.
+        stacks: Vec<Stack>,
     },
-    /// A collection became visible on an output.
-    CollectionActivated {
-        /// Stable identifier of the activated collection.
+    /// A stack became visible on an output.
+    StackActivated {
+        /// Stable identifier of the activated stack.
         id: u64,
     },
     /// The workspace urgency changed.
@@ -1916,7 +1921,7 @@ pub enum Event {
     /// A keyboard lock key (Caps Lock or Num Lock) toggled.
     ///
     /// Sent once with the initial state, then only on change, and only on event streams that
-    /// include collection events (stock clients of [`Request::EventStream`] never see it).
+    /// include stack events (stock clients of [`Request::EventStream`] never see it).
     KeyboardLockStateChanged {
         /// Whether Caps Lock is on.
         caps_lock: bool,
@@ -1926,7 +1931,7 @@ pub enum Event {
     /// The set of inner (shared) output edges changed; this replaces the previous list.
     ///
     /// Sent once in the snapshot, then on output hotplug, removal or layout change, and only on
-    /// event streams that include collection events.
+    /// event streams that include stack events.
     OutputNeighboursChanged {
         /// Every touching (output, edge, neighbour) triple, both directions listed.
         neighbours: Vec<OutputNeighbour>,
@@ -2430,7 +2435,7 @@ mod tests {
             "\"NacreCapabilities\""
         );
         let reply = Ok::<_, String>(Response::NacreCapabilities(NacreCapabilities {
-            workspace_collections: true,
+            workspace_stacks: true,
             proportional_x11_widths: false,
             overview_hover: true,
             scratchpad: true,
@@ -2447,7 +2452,7 @@ mod tests {
         }));
         assert_eq!(
             serde_json::to_string(&reply).unwrap(),
-            r#"{"Ok":{"NacreCapabilities":{"workspace_collections":true,"proportional_x11_widths":false,"overview_hover":true,"scratchpad":true,"window_pinning":true,"edge_triggers":true,"edge_trigger_cues":true,"force_close":true,"monitor_workspace_actions":true,"window_restore":true,"launch_workspace":true,"cursor_shake":true,"keyboard_lock_state":true,"inner_edge_push":true}}}"#,
+            r#"{"Ok":{"NacreCapabilities":{"workspace_stacks":true,"proportional_x11_widths":false,"overview_hover":true,"scratchpad":true,"window_pinning":true,"edge_triggers":true,"edge_trigger_cues":true,"force_close":true,"monitor_workspace_actions":true,"window_restore":true,"launch_workspace":true,"cursor_shake":true,"keyboard_lock_state":true,"inner_edge_push":true}}}"#,
         );
         assert_eq!(
             serde_json::to_string(&Event::OutputNeighboursChanged {
@@ -2471,7 +2476,7 @@ mod tests {
             r#"{"KeyboardLockStateChanged":{"caps_lock":true,"num_lock":false}}"#,
         );
         let old_capabilities: NacreCapabilities = serde_json::from_str(
-            r#"{"workspace_collections":true,"proportional_x11_widths":false,"overview_hover":true}"#,
+            r#"{"workspace_stacks":true,"proportional_x11_widths":false,"overview_hover":true}"#,
         )
         .unwrap();
         assert!(!old_capabilities.scratchpad);
@@ -2500,8 +2505,8 @@ mod tests {
             r#"{"SwapWorkspaceWithMonitorNext":{}}"#,
         );
         assert_eq!(
-            serde_json::to_string(&Action::RotateWorkspaceSetsPrevious {}).unwrap(),
-            r#"{"RotateWorkspaceSetsPrevious":{}}"#,
+            serde_json::to_string(&Action::RotateStacksPrevious {}).unwrap(),
+            r#"{"RotateStacksPrevious":{}}"#,
         );
         assert_eq!(
             serde_json::to_string(&Action::RestoreLastHiddenWindow {}).unwrap(),

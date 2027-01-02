@@ -8,12 +8,15 @@ use niri_ipc::{Action, OutputAction};
 use crate::utils::version;
 
 #[derive(Parser)]
-#[command(author, version = version(), about, long_about = None)]
+#[command(name = "lamella", version = version(), long_about = None)]
+#[command(
+    about = "A scrollable-tiling Wayland compositor with stacks of workspaces, based on niri"
+)]
 #[command(args_conflicts_with_subcommands = true)]
 #[command(subcommand_value_name = "SUBCOMMAND")]
 #[command(subcommand_help_heading = "Subcommands")]
 pub struct Cli {
-    /// Path to config file (default: `$XDG_CONFIG_HOME/niri/config.kdl`).
+    /// Path to config file (default: `$XDG_CONFIG_HOME/lamella/config.kdl`, or niri's).
     ///
     /// This can also be set with the `NIRI_CONFIG` environment variable. If both are set, the
     /// command line argument takes precedence.
@@ -36,7 +39,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Sub {
-    /// Communicate with the running niri instance.
+    /// Communicate with the running Lamella instance.
     Msg {
         #[command(subcommand)]
         msg: Msg,
@@ -46,7 +49,7 @@ pub enum Sub {
     },
     /// Validate the config file.
     Validate {
-        /// Path to config file (default: `$XDG_CONFIG_HOME/niri/config.kdl`).
+        /// Path to config file (default: `$XDG_CONFIG_HOME/lamella/config.kdl`, or niri's).
         ///
         /// This can also be set with the `NIRI_CONFIG` environment variable. If both are set, the
         /// command line argument takes precedence.
@@ -65,8 +68,8 @@ pub enum Msg {
     Outputs,
     /// List workspaces.
     Workspaces,
-    /// List workspace collections.
-    Collections,
+    /// List stacks.
+    Stacks,
     /// List open windows.
     Windows,
     /// List open layer-shell surfaces.
@@ -105,9 +108,9 @@ pub enum Msg {
     },
     /// Start continuously receiving events from the compositor.
     EventStream {
-        /// Include the Nacre-Niri workspace collections extension.
+        /// Include the Lamella stacks extension.
         #[arg(long)]
-        collections: bool,
+        stacks: bool,
     },
     /// Print the version of the running niri instance.
     Version,
@@ -147,20 +150,20 @@ impl TryFrom<CompletionShell> for Shell {
 }
 
 #[cfg(test)]
-mod collection_cli_tests {
+mod stack_cli_tests {
     use clap::Parser;
     use niri_ipc::WorkspaceReferenceArg;
 
     use super::{Cli, Msg, Sub};
 
     #[test]
-    fn collections_msg_and_actions_parse() {
+    fn stacks_msg_and_actions_parse() {
         assert!(matches!(
-            Cli::try_parse_from(["niri", "msg", "collections"])
+            Cli::try_parse_from(["niri", "msg", "stacks"])
                 .unwrap()
                 .subcommand,
             Some(Sub::Msg {
-                msg: Msg::Collections,
+                msg: Msg::Stacks,
                 ..
             })
         ));
@@ -172,13 +175,13 @@ mod collection_cli_tests {
                     ..
                 }),
             ..
-        } = Cli::try_parse_from(["niri", "msg", "action", "focus-collection", "2"]).unwrap()
+        } = Cli::try_parse_from(["niri", "msg", "action", "focus-stack", "2"]).unwrap()
         else {
-            panic!("expected focus-collection action")
+            panic!("expected focus-stack action")
         };
         assert!(matches!(
             action,
-            niri_ipc::Action::FocusCollection {
+            niri_ipc::Action::FocusStack {
                 reference: WorkspaceReferenceArg::Index(2)
             }
         ));
@@ -190,12 +193,12 @@ mod collection_cli_tests {
                     ..
                 }),
             ..
-        } = Cli::try_parse_from(["niri", "msg", "action", "focus-collection", "work"]).unwrap()
+        } = Cli::try_parse_from(["niri", "msg", "action", "focus-stack", "work"]).unwrap()
         else {
-            panic!("expected focus-collection action")
+            panic!("expected focus-stack action")
         };
         assert!(
-            matches!(action, niri_ipc::Action::FocusCollection { reference: WorkspaceReferenceArg::Name(name) } if name == "work")
+            matches!(action, niri_ipc::Action::FocusStack { reference: WorkspaceReferenceArg::Name(name) } if name == "work")
         );
 
         let Cli {
@@ -205,13 +208,13 @@ mod collection_cli_tests {
                     ..
                 }),
             ..
-        } = Cli::try_parse_from(["niri", "msg", "action", "create-collection"]).unwrap()
+        } = Cli::try_parse_from(["niri", "msg", "action", "create-stack"]).unwrap()
         else {
-            panic!("expected create-collection action")
+            panic!("expected create-stack action")
         };
         assert!(matches!(
             action,
-            niri_ipc::Action::CreateCollection { name: None }
+            niri_ipc::Action::CreateStack { name: None }
         ));
 
         let Cli {
@@ -221,12 +224,12 @@ mod collection_cli_tests {
                     ..
                 }),
             ..
-        } = Cli::try_parse_from(["niri", "msg", "action", "create-collection", "work"]).unwrap()
+        } = Cli::try_parse_from(["niri", "msg", "action", "create-stack", "work"]).unwrap()
         else {
-            panic!("expected create-collection action")
+            panic!("expected create-stack action")
         };
         assert!(
-            matches!(action, niri_ipc::Action::CreateCollection { name: Some(name) } if name == "work")
+            matches!(action, niri_ipc::Action::CreateStack { name: Some(name) } if name == "work")
         );
 
         let Cli {
@@ -240,17 +243,17 @@ mod collection_cli_tests {
             "niri",
             "msg",
             "action",
-            "set-collection-name",
+            "set-stack-name",
             "work",
             "research",
         ])
         .unwrap()
         else {
-            panic!("expected set-collection-name action")
+            panic!("expected set-stack-name action")
         };
         assert!(matches!(
             action,
-            niri_ipc::Action::SetCollectionName {
+            niri_ipc::Action::SetStackName {
                 reference: WorkspaceReferenceArg::Name(reference),
                 name: Some(name)
             } if reference == "work" && name == "research"

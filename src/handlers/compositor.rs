@@ -391,7 +391,7 @@ impl CompositorHandler for State {
                     let unmapped = Unmapped::new(window);
                     self.niri.unmapped_windows.insert(surface.clone(), unmapped);
 
-                    if self.niri.layout.collection_overview_is_open() {
+                    if self.niri.layout.stack_overview_is_open() {
                         self.niri.queue_redraw_all();
                     } else if let Some(output) = output {
                         self.niri.queue_redraw(&output);
@@ -441,7 +441,7 @@ impl CompositorHandler for State {
                 // Popup placement depends on window size which might have changed.
                 self.update_reactive_popups(&window);
 
-                if self.niri.layout.collection_overview_is_open() && output.is_none() {
+                if self.niri.layout.stack_overview_is_open() && output.is_none() {
                     self.niri.queue_redraw_all();
                 } else if let Some(output) = output {
                     self.niri.queue_redraw(&output);
@@ -463,7 +463,7 @@ impl CompositorHandler for State {
                 .window_mru_ui
                 .update_window(&self.niri.layout, mapped.id());
             self.niri.layout.update_window(&window, None);
-            if self.niri.layout.collection_overview_is_open() && output.is_none() {
+            if self.niri.layout.stack_overview_is_open() && output.is_none() {
                 self.niri.queue_redraw_all();
             } else if let Some(output) = output {
                 self.niri.queue_redraw(&output);
@@ -477,7 +477,7 @@ impl CompositorHandler for State {
         if let Some(popup) = self.niri.popups.find_popup(surface) {
             // Popup commits also change the owning workspace's overview preview. The preview
             // cache is cleared on every overview open, so only a visible overview needs this.
-            if self.niri.layout.collection_overview_is_open() {
+            if self.niri.layout.stack_overview_is_open() {
                 let root = self.niri.find_root_shell_surface(surface);
                 if root.is_alive() {
                     if let Some((mapped, _)) = self.niri.layout.find_window_and_output(&root) {
@@ -488,7 +488,7 @@ impl CompositorHandler for State {
             }
             if let Some(output) = self.output_for_popup(&popup) {
                 self.niri.queue_redraw(&output.clone());
-            } else if self.niri.layout.collection_overview_is_open() {
+            } else if self.niri.layout.stack_overview_is_open() {
                 self.niri.queue_redraw_all();
             }
             return;

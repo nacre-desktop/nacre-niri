@@ -12,7 +12,7 @@ import tempfile
 from threading import Thread
 
 def request(binary, args, expected, reply):
-    with tempfile.TemporaryDirectory(prefix="nacre-niri-ipc-") as temp:
+    with tempfile.TemporaryDirectory(prefix="lamella-ipc-") as temp:
         socket_path = Path(temp) / "niri.sock"
         errors = []
         server = socket.socket(socket.AF_UNIX)
@@ -62,7 +62,7 @@ def request(binary, args, expected, reply):
 
 
 def event_stream(binary, request, expected, event):
-    with tempfile.TemporaryDirectory(prefix="nacre-niri-stream-") as temp:
+    with tempfile.TemporaryDirectory(prefix="lamella-stream-") as temp:
         socket_path = Path(temp) / "niri.sock"
         errors = []
         server = socket.socket(socket.AF_UNIX)
@@ -111,7 +111,7 @@ def event_stream(binary, request, expected, event):
             raise AssertionError("event-stream fixture did not finish")
         if errors:
             raise errors[0]
-        if "CollectionsChanged" not in result.stdout and "WorkspacesChanged" not in result.stdout:
+        if "StacksChanged" not in result.stdout and "WorkspacesChanged" not in result.stdout:
             raise AssertionError(f"event stream did not print its fixture event: {result.stdout!r}")
         return result.stdout
 
@@ -121,10 +121,10 @@ def main():
     version = subprocess.run(
         [str(fork), "--version"], check=True, capture_output=True, text=True
     ).stdout.strip()
-    match = re.search(r"nacre-niri ([0-9a-f]{40})", version)
+    match = re.search(r"lamella ([0-9a-f]{40})", version)
     if not match:
         raise AssertionError(f"fork identity with full revision missing from version: {version}")
-    expected_version = f"26.04 (nacre-niri {match.group(1)})"
+    expected_version = f"26.04 (lamella {match.group(1)})"
 
     fork_reply = request(fork, ["version"], "Version", {"Version": expected_version})
     if fork_reply["compositor"] != expected_version or fork_reply["cli"] != expected_version:
@@ -148,15 +148,15 @@ def main():
     )
     extension = event_stream(
         fork,
-        ["--collections"],
-        "EventStreamWithCollections",
-        {"CollectionsChanged": {"collections": []}},
+        ["--stacks"],
+        "EventStreamWithStacks",
+        {"StacksChanged": {"stacks": []}},
     )
     if "WorkspacesChanged" not in legacy or "WorkspacesChanged" not in default:
         raise AssertionError("legacy event-stream request did not receive standard state")
-    if "CollectionsChanged" not in extension:
-        raise AssertionError("collection opt-in did not receive its event")
-    print("PASS: fork identity, query IPC, stock-compatible default event streams, collections opt-in")
+    if "StacksChanged" not in extension:
+        raise AssertionError("stack opt-in did not receive its event")
+    print("PASS: fork identity, query IPC, stock-compatible default event streams, stacks opt-in")
 
 
 if __name__ == "__main__":

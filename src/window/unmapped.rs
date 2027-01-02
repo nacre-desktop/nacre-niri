@@ -73,7 +73,7 @@ pub enum InitialConfigureState {
         /// Workspace to open this window on.
         workspace_name: Option<String>,
 
-        /// Best-effort saved collection/workspace target, including unnamed workspace slots.
+        /// Best-effort saved stack/workspace target, including unnamed workspace slots.
         persisted_workspace_id: Option<WorkspaceId>,
 
         /// Whether the window should be maximized.

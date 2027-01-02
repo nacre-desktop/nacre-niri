@@ -52,9 +52,11 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size, Transform};
 use tile::{Tile, TileRenderElement};
 use workspace::{WorkspaceAddWindowTarget, WorkspaceId};
 
-pub use self::collection_overview::CollectionOverviewRenderElement;
 pub use self::monitor::MonitorRenderElement;
 use self::monitor::{Monitor, WorkspaceSwitch, WORKSPACE_GESTURE_MOVEMENT};
+pub use self::stack_overview::{
+    StackNameEdit, StackOverviewRenderElement, StacksControl, StacksHit,
+};
 use self::workspace::{OutputId, Workspace};
 use crate::animation::{Animation, Clock};
 use crate::input::swipe_tracker::SwipeTracker;
@@ -76,9 +78,9 @@ use crate::utils::{
 };
 use crate::window::ResolvedWindowRules;
 
-/// Compute the same scale and offset used to fit a collection workspace into an output during a
-/// desk swipe. Promoted layer surfaces use this too so they travel with their owning workspace.
-pub(crate) fn collection_switch_fit(
+/// Compute the same scale and offset used to fit a stack workspace into an output during a
+/// stack swipe. Promoted layer surfaces use this too so they travel with their owning workspace.
+pub(crate) fn stack_switch_fit(
     destination_size: Size<f64, Logical>,
     source_size: Size<f64, Logical>,
     x_offset: f64,
@@ -92,9 +94,6 @@ pub(crate) fn collection_switch_fit(
 }
 
 pub mod closing_window;
-mod collection_overview;
-pub(crate) mod collection_persistence;
-pub mod collections;
 pub mod floating;
 pub mod focus_ring;
 pub mod insert_hint_element;
@@ -104,6 +103,10 @@ pub mod opening_window;
 mod scratchpad;
 pub mod scrolling;
 pub mod shadow;
+mod stack_overview;
+pub(crate) mod stack_persistence;
+mod stack_screens;
+pub mod stacks;
 pub mod tab_indicator;
 pub mod tile;
 pub mod workspace;
@@ -357,8 +360,8 @@ pub trait LayoutElement {
 pub struct Layout<W: LayoutElement> {
     /// Monitors and workspaes in the layout.
     monitor_set: MonitorSet<W>,
-    /// Collection identity registry, retained independently of connected outputs.
-    collections: Vec<collections::Collection<W>>,
+    /// Stack identity registry, retained independently of connected outputs.
+    stacks: Vec<stacks::Stack<W>>,
     /// Windows kept out of normal workspaces while hidden in the scratchpad.
     scratchpad: Workspace<W>,
     /// Most recently shown scratchpad window, when one is visible.
@@ -367,14 +370,18 @@ pub struct Layout<W: LayoutElement> {
     scratchpad_cycle: Vec<W::Id>,
     /// Source workspace and floating state for origin-aware hidden-window restoration.
     scratchpad_origins: Vec<(W::Id, WorkspaceId, bool)>,
-    /// Collection to restore when a borrowed output collection returns home.
-    collection_returns: HashMap<String, u64>,
+    /// Stack to restore when a borrowed output stack returns home.
+    stack_returns: HashMap<String, u64>,
+    /// Where the stacks were shown, for every set of screens used so far. The latest is last.
+    arrangements: Vec<stack_screens::Arrangement>,
+    /// Where they were before plugging in a screen put them back.
+    arrangement_undo: Option<stack_screens::Arrangement>,
     /// Configured workspaces awaiting their first matching output at startup.
-    collection_pending_workspaces: Vec<WorkspaceId>,
-    collection_overview: collection_overview::Overview,
-    /// Full-size horizontal switch between the active collection and its adjacent desk.
-    collection_switch: Option<CollectionSwitchTransition>,
-    collection_switch_pending: Option<(Output, u64, bool)>,
+    stack_pending_workspaces: Vec<WorkspaceId>,
+    stack_overview: stack_overview::Overview,
+    /// Full-size horizontal switch between the active stack and its adjacent stack.
+    stack_switch: Option<StackSwitchTransition>,
+    stack_switch_pending: Option<(Output, u64, bool)>,
     /// Whether the layout should draw as active.
     ///
     /// This normally indicates that the layout has keyboard focus, but not always. E.g. when the
@@ -394,9 +401,9 @@ pub struct Layout<W: LayoutElement> {
     last_active_workspace_id: HashMap<String, WorkspaceId>,
     /// Ongoing interactive move.
     interactive_move: Option<InteractiveMoveState<W>>,
-    defer_collection_cleanup: bool,
-    collection_recent_use: Vec<u64>,
-    deferred_collection_retention_cleanup: bool,
+    defer_stack_cleanup: bool,
+    stack_recent_use: Vec<u64>,
+    deferred_stack_retention_cleanup: bool,
     /// Ongoing drag-and-drop operation.
     dnd: Option<DndData<W>>,
     /// Clock for driving animations.
@@ -411,7 +418,7 @@ pub struct Layout<W: LayoutElement> {
     /// The overview zoom progress.
     overview_progress: Option<OverviewProgress>,
     /// The overview is zoomed out to all stacks (NN0056).
-    stacks_view: Option<collection_overview::StacksView>,
+    stacks_view: Option<stack_overview::StacksView>,
     /// Configurable properties of the layout.
     options: Rc<Options>,
 }
@@ -608,13 +615,13 @@ struct OverviewGesture {
 }
 
 #[derive(Debug)]
-struct CollectionSwitchTransition {
+struct StackSwitchTransition {
     output: Output,
     current_id: u64,
     other_id: Option<u64>,
     other_offset_delta: f64,
     side: f64,
-    offset: CollectionSwitchOffset,
+    offset: StackSwitchOffset,
     /// A turn of the stacks view: it may be several stacks long and is drawn modulo a full turn.
     turn: bool,
     /// The turn comes from a held key.
@@ -622,18 +629,27 @@ struct CollectionSwitchTransition {
 }
 
 #[derive(Debug)]
-enum CollectionSwitchOffset {
-    Gesture { base: f64, tracker: SwipeTracker },
+enum StackSwitchOffset {
+    Gesture {
+        base: f64,
+        tracker: SwipeTracker,
+    },
+    /// Fingers turning the stacks view, see `stacks_turn_gesture_begin`.
+    Turn {
+        offset: f64,
+        tracker: SwipeTracker,
+    },
     Animation(Animation),
 }
 
-impl CollectionSwitchTransition {
+impl StackSwitchTransition {
     fn offset(&self) -> f64 {
         let offset = match &self.offset {
-            CollectionSwitchOffset::Gesture { base, tracker } => {
+            StackSwitchOffset::Gesture { base, tracker } => {
                 *base + tracker.pos() * output_size(&self.output).w / WORKSPACE_GESTURE_MOVEMENT
             }
-            CollectionSwitchOffset::Animation(animation) => animation.value(),
+            StackSwitchOffset::Turn { offset, .. } => *offset,
+            StackSwitchOffset::Animation(animation) => animation.value(),
         };
         if self.turn {
             return offset;
@@ -780,23 +796,25 @@ impl<W: LayoutElement> Layout<W> {
     pub fn with_options(clock: Clock, options: Options) -> Self {
         let mut layout = Self {
             monitor_set: MonitorSet::NoOutputs { workspaces: vec![] },
-            collections: vec![],
+            stacks: vec![],
             scratchpad: Workspace::new_no_outputs(clock.clone(), Rc::new(options.clone())),
             scratchpad_active: None,
             scratchpad_cycle: Vec::new(),
             scratchpad_origins: Vec::new(),
-            collection_returns: HashMap::new(),
-            collection_pending_workspaces: Vec::new(),
-            collection_overview: collection_overview::Overview::default(),
-            collection_switch: None,
-            collection_switch_pending: None,
+            stack_returns: HashMap::new(),
+            arrangements: Vec::new(),
+            arrangement_undo: None,
+            stack_pending_workspaces: Vec::new(),
+            stack_overview: stack_overview::Overview::default(),
+            stack_switch: None,
+            stack_switch_pending: None,
             is_active: true,
             draws_active: true,
             last_active_workspace_id: HashMap::new(),
             interactive_move: None,
-            defer_collection_cleanup: false,
-            collection_recent_use: Vec::new(),
-            deferred_collection_retention_cleanup: false,
+            defer_stack_cleanup: false,
+            stack_recent_use: Vec::new(),
+            deferred_stack_retention_cleanup: false,
             dnd: None,
             clock,
             update_render_elements_time: Duration::ZERO,
@@ -805,7 +823,7 @@ impl<W: LayoutElement> Layout<W> {
             stacks_view: None,
             options: Rc::new(options),
         };
-        layout.configure_collections();
+        layout.configure_stacks();
         layout
     }
 
@@ -829,23 +847,25 @@ impl<W: LayoutElement> Layout<W> {
 
         let mut layout = Self {
             monitor_set: MonitorSet::NoOutputs { workspaces },
-            collections: vec![],
+            stacks: vec![],
             scratchpad: Workspace::new_no_outputs(clock.clone(), opts.clone()),
             scratchpad_active: None,
             scratchpad_cycle: Vec::new(),
             scratchpad_origins: Vec::new(),
-            collection_returns: HashMap::new(),
-            collection_pending_workspaces: pending,
-            collection_overview: collection_overview::Overview::default(),
-            collection_switch: None,
-            collection_switch_pending: None,
+            stack_returns: HashMap::new(),
+            arrangements: Vec::new(),
+            arrangement_undo: None,
+            stack_pending_workspaces: pending,
+            stack_overview: stack_overview::Overview::default(),
+            stack_switch: None,
+            stack_switch_pending: None,
             is_active: true,
             draws_active: true,
             last_active_workspace_id: HashMap::new(),
             interactive_move: None,
-            defer_collection_cleanup: false,
-            collection_recent_use: Vec::new(),
-            deferred_collection_retention_cleanup: false,
+            defer_stack_cleanup: false,
+            stack_recent_use: Vec::new(),
+            deferred_stack_retention_cleanup: false,
             dnd: None,
             clock,
             update_render_elements_time: Duration::ZERO,
@@ -854,14 +874,14 @@ impl<W: LayoutElement> Layout<W> {
             stacks_view: None,
             options: opts,
         };
-        layout.configure_collections();
+        layout.configure_stacks();
         layout
     }
 
     pub fn add_output(&mut self, output: Output, layout_config: Option<LayoutPart>) {
         let stacks_zoom = self.stacks_zoom();
-        if self.options.layout.collections.enabled {
-            self.add_collection_output(output, layout_config);
+        if self.options.layout.stacks.enabled {
+            self.add_stack_output(output, layout_config);
             return;
         }
         self.monitor_set = match mem::take(&mut self.monitor_set) {
@@ -972,8 +992,8 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn remove_output(&mut self, output: &Output) {
-        if self.options.layout.collections.enabled {
-            self.remove_collection_output(output);
+        if self.options.layout.stacks.enabled {
+            self.remove_stack_output(output);
             return;
         }
         self.monitor_set = match mem::take(&mut self.monitor_set) {
@@ -1193,7 +1213,7 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        let hidden_target = self.collections.iter().enumerate().find_map(|(ci, c)| {
+        let hidden_target = self.stacks.iter().enumerate().find_map(|(ci, c)| {
             c.workspaces
                 .iter()
                 .enumerate()
@@ -1208,7 +1228,7 @@ impl<W: LayoutElement> Layout<W> {
                 })
         });
         if let Some((ci, wi, target)) = hidden_target {
-            let ws = &mut self.collections[ci].workspaces[wi];
+            let ws = &mut self.stacks[ci].workspaces[wi];
             let width = ws.resolve_scrolling_width(&window, width);
             let mut tile = ws.make_tile(window);
             tile.pinned = open_pinned;
@@ -1226,7 +1246,7 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
             ws.refresh(false, false);
-            let c = &mut self.collections[ci];
+            let c = &mut self.stacks[ci];
             if c.workspaces
                 .last()
                 .is_some_and(|ws| ws.has_windows_or_name())
@@ -1486,10 +1506,10 @@ impl<W: LayoutElement> Layout<W> {
             return Some(removed);
         }
 
-        for c in &mut self.collections {
+        for c in &mut self.stacks {
             if let Some(ws) = c.workspaces.iter_mut().find(|ws| ws.has_window(window)) {
                 let removed = ws.remove_tile(window, transaction);
-                self.clean_up_collections();
+                self.clean_up_stacks();
                 return Some(removed);
             }
         }
@@ -1587,7 +1607,7 @@ impl<W: LayoutElement> Layout<W> {
             return;
         }
 
-        for c in &mut self.collections {
+        for c in &mut self.stacks {
             if let Some(ws) = c.workspaces.iter_mut().find(|ws| ws.has_window(window)) {
                 ws.update_window(window, serial);
                 return;
@@ -1621,7 +1641,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn find_workspace_by_id(&self, id: WorkspaceId) -> Option<(usize, &Workspace<W>)> {
-        for c in &self.collections {
+        for c in &self.stacks {
             if let Some((idx, ws)) = c
                 .workspaces
                 .iter()
@@ -1657,7 +1677,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn find_workspace_by_name(&self, workspace_name: &str) -> Option<(usize, &Workspace<W>)> {
-        for c in &self.collections {
+        for c in &self.stacks {
             if let Some((idx, ws)) = c.workspaces.iter().enumerate().find(|(_, ws)| {
                 ws.name()
                     .is_some_and(|name| name.eq_ignore_ascii_case(workspace_name))
@@ -1726,10 +1746,10 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn unname_workspace_by_id(&mut self, id: WorkspaceId) {
-        for c in &mut self.collections {
+        for c in &mut self.stacks {
             if let Some(ws) = c.workspaces.iter_mut().find(|ws| ws.id() == id) {
                 ws.unname();
-                self.clean_up_collections();
+                self.clean_up_stacks();
                 return;
             }
         }
@@ -1768,7 +1788,7 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        for c in &self.collections {
+        for c in &self.stacks {
             for ws in &c.workspaces {
                 if let Some(win) = ws.find_wl_surface(wl_surface) {
                     return Some((win, None));
@@ -1813,7 +1833,7 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        for c in &mut self.collections {
+        for c in &mut self.stacks {
             for ws in &mut c.workspaces {
                 if let Some(win) = ws.find_wl_surface_mut(wl_surface) {
                     return Some((win, None));
@@ -1907,7 +1927,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn should_trigger_focus_follows_mouse_on(&self, window: &W::Id) -> bool {
-        if self.collection_switch.is_some() {
+        if self.stack_switch.is_some() {
             return false;
         }
         if self.is_window_hidden(window) {
@@ -1971,12 +1991,12 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
         if let Some(id) = self
-            .collections
+            .stacks
             .iter()
             .find(|c| c.workspaces.iter().any(|ws| ws.has_window(window)))
             .map(|c| c.id)
         {
-            self.focus_collection(&WorkspaceReference::Id(id));
+            self.focus_stack(&WorkspaceReference::Id(id));
         }
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().id() == window {
@@ -2028,12 +2048,12 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
         if let Some(id) = self
-            .collections
+            .stacks
             .iter()
             .find(|c| c.workspaces.iter().any(|ws| ws.has_window(window)))
             .map(|c| c.id)
         {
-            self.focus_collection(&WorkspaceReference::Id(id));
+            self.focus_stack(&WorkspaceReference::Id(id));
         }
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().id() == window {
@@ -2070,7 +2090,7 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    /// Select a window without moving the overview camera. Hidden collections are not present in
+    /// Select a window without moving the overview camera. Hidden stacks are not present in
     /// the monitor workspaces searched here, so hovering them never changes keyboard selection.
     pub fn activate_window_without_scrolling(&mut self, window: &W::Id) -> bool {
         if self.is_window_hidden(window) {
@@ -2188,7 +2208,7 @@ impl<W: LayoutElement> Layout<W> {
             .filter(move |mon| mon.output == output)
             .flat_map(|mon| mon.windows());
         let hidden_windows = self
-            .collections
+            .stacks
             .iter()
             .flat_map(|c| c.workspaces.iter())
             .flat_map(|ws| ws.windows())
@@ -2222,7 +2242,7 @@ impl<W: LayoutElement> Layout<W> {
             .filter(move |mon| mon.output == output)
             .flat_map(|mon| mon.windows_mut());
         let hidden_windows = self
-            .collections
+            .stacks
             .iter_mut()
             .flat_map(|c| c.workspaces.iter_mut())
             .flat_map(|ws| ws.windows_mut())
@@ -2245,7 +2265,7 @@ impl<W: LayoutElement> Layout<W> {
             f(move_.tile.window(), Some(&move_.output), None, layout);
         }
 
-        for c in &self.collections {
+        for c in &self.stacks {
             for ws in &c.workspaces {
                 for (tile, layout) in ws.tiles_with_ipc_layouts() {
                     f(tile.window(), None, Some(ws.id()), layout);
@@ -2288,7 +2308,7 @@ impl<W: LayoutElement> Layout<W> {
             f(move_.tile.window_mut(), Some(&move_.output));
         }
 
-        for c in &mut self.collections {
+        for c in &mut self.stacks {
             for ws in &mut c.workspaces {
                 for win in ws.windows_mut() {
                     f(win, None);
@@ -2782,13 +2802,13 @@ impl<W: LayoutElement> Layout<W> {
         }
 
         if let Some(window) = window {
-            if let Some((ci, wi)) = self.collections.iter().enumerate().find_map(|(ci, c)| {
+            if let Some((ci, wi)) = self.stacks.iter().enumerate().find_map(|(ci, c)| {
                 c.workspaces
                     .iter()
                     .position(|ws| ws.has_window(window))
                     .map(|wi| (ci, wi))
             }) {
-                let c = &mut self.collections[ci];
+                let c = &mut self.stacks[ci];
                 if wi == idx || idx >= c.workspaces.len() {
                     return;
                 }
@@ -3043,8 +3063,8 @@ impl<W: LayoutElement> Layout<W> {
         {
             return Some(hit);
         }
-        if self.collection_overview_is_open() {
-            return self.collection_window_under(output, pos_within_output);
+        if self.stack_overview_is_open() {
+            return self.stack_window_under(output, pos_within_output);
         }
         if self.overview_open {
             if let Some(hit) = self.scratchpad_overview_window_under(output, pos_within_output) {
@@ -3080,8 +3100,8 @@ impl<W: LayoutElement> Layout<W> {
             return None;
         }
 
-        if self.collection_overview_is_open() {
-            return self.collection_workspace_under(output, pos_within_output, extended_bounds);
+        if self.stack_overview_is_open() {
+            return self.stack_workspace_under(output, pos_within_output, extended_bounds);
         }
 
         let mon = self.monitor_for_output(output)?;
@@ -3174,23 +3194,18 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        if self.options.layout.collections.enabled {
-            let mut collection_ids = HashSet::new();
-            for collection in &self.collections {
-                assert!(
-                    collection_ids.insert(collection.id),
-                    "collection IDs must be unique"
-                );
+        if self.options.layout.stacks.enabled {
+            let mut stack_ids = HashSet::new();
+            for stack in &self.stacks {
+                assert!(stack_ids.insert(stack.id), "stack IDs must be unique");
             }
             let mut shown_ids = HashSet::new();
             for monitor in self.monitors() {
-                let id = monitor
-                    .collection_id
-                    .expect("monitor must show a collection");
-                assert!(collection_ids.contains(&id), "shown collection must exist");
-                assert!(shown_ids.insert(id), "a collection cannot be shown twice");
+                let id = monitor.stack_id.expect("monitor must show a stack");
+                assert!(stack_ids.contains(&id), "shown stack must exist");
+                assert!(shown_ids.insert(id), "a stack cannot be shown twice");
                 assert!(
-                    self.collections
+                    self.stacks
                         .iter()
                         .find(|c| c.id == id)
                         .unwrap()
@@ -3240,8 +3255,8 @@ impl<W: LayoutElement> Layout<W> {
             .all(|tile| !tile.pinned && !tile.scratchpad));
         self.scratchpad.verify_invariants(move_win_id.as_ref());
 
-        for collection in &self.collections {
-            for workspace in &collection.workspaces {
+        for stack in &self.stacks {
+            for workspace in &stack.workspaces {
                 assert!(
                     seen_workspace_id.insert(workspace.id()),
                     "workspace id must be unique"
@@ -3334,8 +3349,8 @@ impl<W: LayoutElement> Layout<W> {
                 .pinned_workspace
                 .verify_invariants(move_win_id.as_ref());
 
-            if self.options.layout.collections.enabled {
-                assert!(monitor.collection_id.is_some());
+            if self.options.layout.stacks.enabled {
+                assert!(monitor.stack_id.is_some());
             } else if idx == primary_idx {
                 for ws in &monitor.workspaces {
                     if ws.original_output.matches(&monitor.output) {
@@ -3409,7 +3424,7 @@ impl<W: LayoutElement> Layout<W> {
 
     pub fn advance_animations(&mut self) {
         self.scratchpad.advance_animations();
-        for c in &mut self.collections {
+        for c in &mut self.stacks {
             for ws in &mut c.workspaces {
                 ws.advance_animations();
             }
@@ -3566,20 +3581,20 @@ impl<W: LayoutElement> Layout<W> {
                 }
             }
         }
-        self.flush_deferred_collection_retention();
+        self.flush_deferred_stack_retention();
     }
 
     pub fn are_animations_ongoing(&self, output: Option<&Output>) -> bool {
-        if let Some(transition) = &self.collection_switch {
+        if let Some(transition) = &self.stack_switch {
             if output.is_none_or(|output| *output == transition.output)
-                && matches!(&transition.offset, CollectionSwitchOffset::Animation(animation) if !animation.is_done())
+                && matches!(&transition.offset, StackSwitchOffset::Animation(animation) if !animation.is_done())
             {
                 return true;
             }
         }
         if self.overview_open
             && self
-                .collections
+                .stacks
                 .iter()
                 .any(|c| c.workspaces.iter().any(|ws| ws.are_animations_ongoing()))
         {
@@ -3635,18 +3650,18 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn update_render_elements(&mut self, output: Option<&Output>) {
-        self.update_collection_switch_render_state();
-        let switch_workspace_id = self.collection_switch.as_ref().and_then(|transition| {
+        self.update_stack_switch_render_state();
+        let switch_workspace_id = self.stack_switch.as_ref().and_then(|transition| {
             transition
                 .other_id
-                .and_then(|id| self.collection_active_workspace(id))
+                .and_then(|id| self.stack_active_workspace(id))
         });
         if let Some(id) = switch_workspace_id {
             let mut prepared = false;
             for workspace in self
-                .collections
+                .stacks
                 .iter_mut()
-                .flat_map(|collection| collection.workspaces.iter_mut())
+                .flat_map(|stack| stack.workspaces.iter_mut())
             {
                 if workspace.id() == id {
                     workspace.update_render_elements(false);
@@ -3667,25 +3682,23 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
         let overview_open = self.overview_open;
-        self.collection_overview
+        self.stack_overview
             .observe_active_prewarm_open(overview_open);
-        if self.collection_overview_is_open() {
-            // Shown collections use Monitor::update_render_elements. Hidden workspaces only
+        if self.stack_overview_is_open() {
+            // Shown stacks use Monitor::update_render_elements. Hidden workspaces only
             // prepare after source/layout changes; periodic refreshes do not invalidate them.
-            let overview = &self.collection_overview;
+            let overview = &self.stack_overview;
             overview.retain_sources(
-                self.collections
+                self.stacks
                     .iter()
-                    .flat_map(|collection| {
-                        collection.workspaces.iter().map(|workspace| workspace.id())
-                    })
+                    .flat_map(|stack| stack.workspaces.iter().map(|workspace| workspace.id()))
                     .chain(std::iter::once(self.scratchpad.id())),
                 self.monitors().map(|monitor| monitor.output().clone()),
             );
             // Only the stacks view draws them.
-            let hidden = self.stacks_view.is_some().then_some(&mut self.collections);
-            for collection in hidden.into_iter().flatten() {
-                for ws in &mut collection.workspaces {
+            let hidden = self.stacks_view.is_some().then_some(&mut self.stacks);
+            for stack in hidden.into_iter().flatten() {
+                for ws in &mut stack.workspaces {
                     if overview.needs_prepare(ws.id(), ws.overview_revision()) {
                         ws.update_render_elements(false);
                     }
@@ -3695,7 +3708,7 @@ impl<W: LayoutElement> Layout<W> {
                 self.scratchpad.update_render_elements(false);
             }
         } else if overview_open {
-            let overview = &self.collection_overview;
+            let overview = &self.stack_overview;
             overview.retain_sources(
                 std::iter::once(self.scratchpad.id()),
                 self.monitors().map(|monitor| monitor.output().clone()),
@@ -3752,12 +3765,12 @@ impl<W: LayoutElement> Layout<W> {
                 mon.update_render_elements(is_active);
                 if overview_open && output.is_some_and(|output| mon.output == *output) {
                     let candidates = self
-                        .collection_overview
+                        .stack_overview
                         .needs_active_prewarm_candidates(&mon.output)
                         .then(|| mon.overview_prewarm_candidates())
                         .unwrap_or_default();
                     if let Some(workspace) = self
-                        .collection_overview
+                        .stack_overview
                         .schedule_active_prewarm(&mon.output, candidates)
                     {
                         if let Some(workspace) =
@@ -3772,9 +3785,9 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn update_shaders(&mut self) {
-        self.collection_overview.clear();
+        self.stack_overview.clear();
         self.scratchpad.update_shaders();
-        for c in &mut self.collections {
+        for c in &mut self.stacks {
             for ws in &mut c.workspaces {
                 ws.update_shaders();
             }
@@ -3817,9 +3830,9 @@ impl<W: LayoutElement> Layout<W> {
 
         let _span = tracy_client::span!("Layout::update_insert_hint::update");
 
-        let over_side_collection = self.collection_overview_is_open()
-            && self.has_collection_drop_target(&move_.output, move_.pointer_pos_within_output);
-        if !over_side_collection {
+        let over_side_stack = self.stack_overview_is_open()
+            && self.has_stack_drop_target(&move_.output, move_.pointer_pos_within_output);
+        if !over_side_stack {
             if let Some(mon) = self.monitor_for_output_mut(&move_.output) {
                 let zoom = mon.overview_zoom();
                 let (insert_ws, geo) = mon.insert_position(move_.pointer_pos_within_output);
@@ -3930,7 +3943,7 @@ impl<W: LayoutElement> Layout<W> {
         if self.options.nacre.window_pinning && !options.nacre.window_pinning {
             self.disable_window_pinning();
         }
-        self.transition_collections(options.layout.collections.enabled);
+        self.transition_stacks(options.layout.stacks.enabled);
         let options = Rc::new(options);
 
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
@@ -3956,14 +3969,14 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        for c in &mut self.collections {
+        for c in &mut self.stacks {
             for ws in &mut c.workspaces {
                 ws.update_config(options.clone());
             }
         }
         self.scratchpad.update_config(options.clone());
         self.options = options;
-        self.configure_collections();
+        self.configure_stacks();
     }
 
     pub fn toggle_width(&mut self, forwards: bool) {
@@ -4306,9 +4319,9 @@ impl<W: LayoutElement> Layout<W> {
             for (idx, mon) in monitors.iter().enumerate() {
                 if &mon.output == output {
                     *active_monitor_idx = idx;
-                    if let Some(collection_id) = mon.collection_id {
-                        self.collection_recent_use.retain(|id| *id != collection_id);
-                        self.collection_recent_use.push(collection_id);
+                    if let Some(stack_id) = mon.stack_id {
+                        self.stack_recent_use.retain(|id| *id != stack_id);
+                        self.stack_recent_use.push(stack_id);
                     }
                     return;
                 }
@@ -4342,7 +4355,7 @@ impl<W: LayoutElement> Layout<W> {
 
         if let Some(window) = window {
             if self
-                .collections
+                .stacks
                 .iter()
                 .any(|c| c.workspaces.iter().any(|ws| ws.has_window(window)))
             {
@@ -4936,8 +4949,8 @@ impl<W: LayoutElement> Layout<W> {
                 .map(|(ws, geo)| (mon, ws, geo))
         });
         let preview = self
-            .collection_overview_is_open()
-            .then(|| self.collection_window_preview(output, &window_id))
+            .stack_overview_is_open()
+            .then(|| self.stack_window_preview(output, &window_id))
             .flatten();
         let overlay = self.monitors().find_map(|mon| {
             (mon.output() == output && mon.pinned_workspace.has_window(&window_id)).then(|| {
@@ -5092,7 +5105,7 @@ impl<W: LayoutElement> Layout<W> {
                 // Clear it before calling remove_window() to avoid running interactive_move_end()
                 // in the middle of interactive_move_update() and the confusion that causes.
                 self.interactive_move = None;
-                self.defer_collection_cleanup = true;
+                self.defer_stack_cleanup = true;
 
                 // Unset fullscreen before removing the tile. This will restore its size properly,
                 // and move it to floating if needed, so we don't have to deal with that here.
@@ -5109,7 +5122,7 @@ impl<W: LayoutElement> Layout<W> {
                     is_full_width,
                     is_floating,
                 } = self.remove_window(window, Transaction::new()).unwrap();
-                self.defer_collection_cleanup = false;
+                self.defer_stack_cleanup = false;
 
                 tile.stop_move_animations();
                 tile.interactive_move_offset = Point::from((0., 0.));
@@ -5331,8 +5344,8 @@ impl<W: LayoutElement> Layout<W> {
         // Dragging in the overview shouldn't switch the workspace and so on.
         let allow_to_activate_workspace = !self.overview_open;
 
-        if self.collection_overview_is_open() {
-            move_ = match self.drop_in_collection(move_) {
+        if self.stack_overview_is_open() {
+            move_ = match self.drop_in_stack(move_) {
                 None => return,
                 Some(moving) => moving,
             };
@@ -5530,7 +5543,7 @@ impl<W: LayoutElement> Layout<W> {
         if let Some(id) = scratchpad {
             self.scratchpad_active = Some(id);
         }
-        self.clean_up_collections();
+        self.clean_up_stacks();
     }
 
     pub fn interactive_move_is_moving_above_output(&self, output: &Output) -> bool {
@@ -5688,7 +5701,7 @@ impl<W: LayoutElement> Layout<W> {
 
         let wsid = ws.id();
 
-        for c in &mut self.collections {
+        for c in &mut self.stacks {
             if c.workspaces.last().is_some_and(|last| last.id() == wsid) {
                 c.workspaces.push(Workspace::new_no_outputs(
                     self.clock.clone(),
@@ -5745,7 +5758,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn set_monitors_overview_state(&mut self) {
-        self.collection_overview
+        self.stack_overview
             .observe_active_prewarm_open(self.overview_open);
         let stacks_zoom = self.stacks_zoom();
         let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set else {
@@ -5769,7 +5782,7 @@ impl<W: LayoutElement> Layout<W> {
     pub fn toggle_overview(&mut self) {
         self.overview_open = !self.overview_open;
         if self.overview_open {
-            self.collection_overview.clear();
+            self.stack_overview.clear();
         }
 
         let from = self.overview_progress.take().map_or(0., |p| p.value());
@@ -5880,8 +5893,8 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
 
-        for collection in &mut self.collections {
-            for workspace in &mut collection.workspaces {
+        for stack in &mut self.stacks {
+            for workspace in &mut stack.workspaces {
                 if workspace.has_window(window) {
                     workspace.store_unmap_snapshot_if_empty(
                         renderer,
@@ -6034,24 +6047,24 @@ impl<W: LayoutElement> Layout<W> {
 
     pub fn refresh(&mut self, is_active: bool) {
         let _span = tracy_client::span!("Layout::refresh");
-        self.flush_deferred_collection_retention();
-        let focused_collection = self
+        self.flush_deferred_stack_retention();
+        let focused_stack = self
             .active_monitor_ref()
-            .and_then(|monitor| monitor.collection_id);
-        if let Some(id) = focused_collection {
-            if self.collection_recent_use.last() != Some(&id) {
-                self.collection_recent_use.retain(|recent| *recent != id);
-                self.collection_recent_use.push(id);
+            .and_then(|monitor| monitor.stack_id);
+        if let Some(id) = focused_stack {
+            if self.stack_recent_use.last() != Some(&id) {
+                self.stack_recent_use.retain(|recent| *recent != id);
+                self.stack_recent_use.push(id);
             }
         }
         self.scratchpad.refresh(false, false);
 
-        for c in &mut self.collections {
+        for c in &mut self.stacks {
             for ws in &mut c.workspaces {
                 ws.refresh(false, false);
             }
         }
-        self.clean_up_collections();
+        self.clean_up_stacks();
 
         self.is_active = is_active;
         self.draws_active = is_active;
@@ -6165,7 +6178,7 @@ impl<W: LayoutElement> Layout<W> {
         let iter_normal = iter_normal.into_iter().flatten();
         let iter_no_outputs = iter_no_outputs.into_iter().flatten();
         iter_normal.chain(iter_no_outputs).chain(
-            self.collections
+            self.stacks
                 .iter()
                 .flat_map(|c| c.workspaces.iter().enumerate().map(|(i, ws)| (None, i, ws))),
         )
@@ -6193,11 +6206,7 @@ impl<W: LayoutElement> Layout<W> {
         let iter_no_outputs = iter_no_outputs.into_iter().flatten();
         iter_normal
             .chain(iter_no_outputs)
-            .chain(
-                self.collections
-                    .iter_mut()
-                    .flat_map(|c| c.workspaces.iter_mut()),
-            )
+            .chain(self.stacks.iter_mut().flat_map(|c| c.workspaces.iter_mut()))
             .chain(std::iter::once(&mut self.scratchpad))
     }
 

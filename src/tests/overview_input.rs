@@ -1,4 +1,4 @@
-//! Input routing through the rendered collection overview.
+//! Input routing through the rendered stack overview.
 
 use niri_config::Config;
 use smithay::desktop::Window;
@@ -15,7 +15,7 @@ fn fixture() -> Fixture {
     )
     .unwrap();
     let mut config = config;
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     let mut fixture = Fixture::with_config(config);
     fixture.add_output(1, (2880, 1800));
     fixture.add_output(2, (3440, 1440));
@@ -54,7 +54,7 @@ fn populated_fixture() -> (Fixture, ClientId) {
     let mut fixture = fixture();
     let client = fixture.add_client();
 
-    // Each output has its own shown desk and window.
+    // Each output has its own shown stack and window.
     create_window(&mut fixture, client);
     create_window(&mut fixture, client);
     let output2 = fixture.niri_output(2);
@@ -62,23 +62,23 @@ fn populated_fixture() -> (Fixture, ClientId) {
     create_window(&mut fixture, client);
     create_window(&mut fixture, client);
 
-    // Add a detached desk with a window so both outputs show a side-column preview.
+    // Add a detached stack with a window so both outputs show a side-column preview.
     let output1 = fixture.niri_output(1);
     fixture.niri().layout.focus_output(&output1);
-    let output1_collection = fixture
+    let output1_stack = fixture
         .niri()
         .layout
-        .collections()
+        .stacks()
         .into_iter()
-        .find(|collection| collection.output.as_deref() == Some("headless-1"))
-        .expect("output one collection")
+        .find(|stack| stack.output.as_deref() == Some("headless-1"))
+        .expect("output one stack")
         .id;
-    fixture.niri().layout.create_collection(None);
+    fixture.niri().layout.create_stack(None);
     create_window(&mut fixture, client);
     fixture
         .niri()
         .layout
-        .focus_collection(&niri_config::WorkspaceReference::Id(output1_collection));
+        .focus_stack(&niri_config::WorkspaceReference::Id(output1_stack));
     fixture.niri().layout.focus_output(&output1);
     fixture.niri().layout.toggle_stacks_view();
     fixture.niri_complete_animations();

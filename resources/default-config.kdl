@@ -72,7 +72,7 @@ input {
 }
 
 gestures {
-    collection-switch {
+    stack-switch {
         // Horizontal swipes with this many fingers move between stacks. Vertical four-finger
         // swipes continue to control the overview. Only 4 and 5 are supported.
         fingers 4
@@ -80,7 +80,7 @@ gestures {
 }
 
 // You can configure outputs by their name, which you can find
-// by running `niri msg outputs` while inside a niri instance.
+// by running `lamella msg outputs` while inside Lamella.
 // The built-in laptop monitor is usually called "eDP-1".
 // Find more information on the wiki:
 // https://niri-wm.github.io/niri/Configuration:-Outputs
@@ -94,7 +94,7 @@ gestures {
     // If the refresh rate is omitted, niri will pick the highest refresh rate
     // for the resolution.
     // If the mode is omitted altogether or is invalid, niri will pick one automatically.
-    // Run `niri msg outputs` while inside a niri instance to list all outputs and their modes.
+    // Run `lamella msg outputs` while inside Lamella to list all outputs and their modes.
     mode "1920x1080@120.030"
 
     // You can use integer or fractional scale, for example use 1.5 for 150% scale.
@@ -367,7 +367,7 @@ binds {
     // when running as a winit window.
     //
     // Most actions that you can bind here can also be invoked programmatically with
-    // `niri msg action do-something`.
+    // `lamella msg action do-something`.
 
     // Mod-Shift-/, which is usually the same as Mod-?,
     // shows a list of important hotkeys.
@@ -411,12 +411,20 @@ binds {
     Mod+O repeat=false { toggle-overview; }
     Mod+Tab repeat=false { toggle-overview; }
 
-    // Collections group workspaces into separate stacks (Nacre-Niri extension).
-    Mod+Ctrl+Tab repeat=false { focus-collection-next; }
-    Mod+Ctrl+Shift+Tab repeat=false { focus-collection-previous; }
-    Mod+Ctrl+N repeat=false { create-collection; }
-    Mod+Ctrl+Shift+Page_Down { move-window-to-collection-next; }
-    Mod+Ctrl+Shift+Page_Up   { move-window-to-collection-previous; }
+    // A stack is a pile of workspaces of its own, that any screen can show (Lamella extension).
+    Mod+Shift+Tab repeat=false { toggle-stacks-view; }
+    Mod+Ctrl+Tab repeat=false { focus-stack-next; }
+    Mod+Ctrl+Shift+Tab repeat=false { focus-stack-previous; }
+    Mod+Ctrl+N repeat=false { create-stack; }
+    Mod+Ctrl+Shift+Page_Down { move-window-to-stack-next; }
+    Mod+Ctrl+Shift+Page_Up   { move-window-to-stack-previous; }
+    // Trade stacks with the screen beside this one, or move every screen's stack one screen on.
+    Mod+Ctrl+Alt+Left  repeat=false { swap-stack-with-monitor-previous; }
+    Mod+Ctrl+Alt+Right repeat=false { swap-stack-with-monitor-next; }
+    // rotate-stacks-next and rotate-stacks-previous have no keys here, because niri's own binds
+    // use Mod+Ctrl+R. You can also refer to stacks by number or name:
+    // Mod+Ctrl+1 { focus-stack 1; }
+    // Mod+Ctrl+Shift+1 { move-window-to-stack 1; }
 
     Mod+Q repeat=false { close-window; }
 

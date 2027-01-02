@@ -1,0 +1,13 @@
+# Lamella was called nacre-niri until January 2027, and its login entry nacre-niri-fork.
+# The login screen remembers the last session by file name, so point that memory at the new
+# file. Otherwise the first login after the upgrade could open another desktop.
+post_install() {
+  local file
+  for file in var/lib/sddm/state.conf var/lib/AccountsService/users/*; do
+    if [ -f "$file" ] && [ ! -L "$file" ] && grep -q 'nacre-niri-fork' "$file"; then
+      sed -i -E \
+        -e 's#^(Session=/usr/share/wayland-sessions/)nacre-niri-fork\.desktop$#\1lamella.desktop#' \
+        -e 's#^(Session=)nacre-niri-fork$#\1lamella#' "$file"
+    fi
+  done
+}

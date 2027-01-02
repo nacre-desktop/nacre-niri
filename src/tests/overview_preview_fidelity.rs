@@ -1,4 +1,4 @@
-//! Fidelity checks for hidden collection previews rendered at another output's scale.
+//! Fidelity checks for hidden stack previews rendered at another output's scale.
 
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::Element as _;
@@ -6,7 +6,7 @@ use smithay::utils::{Scale, Transform};
 
 use super::client::ClientId;
 use super::Fixture;
-use crate::layout::CollectionOverviewRenderElement;
+use crate::layout::StackOverviewRenderElement;
 use crate::niri::OutputRenderElements;
 use crate::render_helpers::{render_to_vec as render_pixels, RenderCtx, RenderTarget};
 
@@ -20,7 +20,7 @@ fn fixture() -> Fixture {
         "output \"headless-1\" { scale 1.5; }\noutput \"headless-2\" { scale 1.0; }",
     )
     .unwrap();
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     config.animations.off = true;
     let mut fixture = Fixture::with_config(config);
     fixture
@@ -240,9 +240,9 @@ fn render_target_preview(
     let previews = elements
         .iter()
         .filter_map(|element| match element {
-            OutputRenderElements::CollectionOverview(
-                CollectionOverviewRenderElement::CachedPreview(preview),
-            ) => Some(preview.geometry(Scale::from(output_scale))),
+            OutputRenderElements::StackOverview(StackOverviewRenderElement::CachedPreview(
+                preview,
+            )) => Some(preview.geometry(Scale::from(output_scale))),
             _ => None,
         })
         .collect();
@@ -340,7 +340,7 @@ fn color_near(
 }
 
 #[test]
-fn egl_hidden_collection_preview_rebases_surface_positions_at_target_scale_and_zoom() {
+fn egl_hidden_stack_preview_rebases_surface_positions_at_target_scale_and_zoom() {
     for (source_index, target_index) in [(1_u8, 2_u8), (2, 1)] {
         let mut fixture = fixture();
         let client = fixture.add_client();
@@ -350,24 +350,24 @@ fn egl_hidden_collection_preview_rebases_surface_positions_at_target_scale_and_z
         let source_home_id = fixture
             .niri()
             .layout
-            .collections()
+            .stacks()
             .into_iter()
-            .find(|collection| collection.output.as_deref() == Some(source_name.as_str()))
+            .find(|stack| stack.output.as_deref() == Some(source_name.as_str()))
             .unwrap()
             .id;
-        let hidden_collection = fixture
+        let hidden_stack = fixture
             .niri()
             .layout
-            .create_collection(Some("Preview fidelity".into()));
+            .create_stack(Some("Preview fidelity".into()));
         fixture
             .niri()
             .layout
-            .focus_collection(&niri_config::WorkspaceReference::Id(hidden_collection));
+            .focus_stack(&niri_config::WorkspaceReference::Id(hidden_stack));
         let (parent, children) = create_pattern_window(&mut fixture, client);
         fixture
             .niri()
             .layout
-            .focus_collection(&niri_config::WorkspaceReference::Id(source_home_id));
+            .focus_stack(&niri_config::WorkspaceReference::Id(source_home_id));
         fixture.niri_complete_animations();
 
         fixture.niri().layout.toggle_stacks_view();
@@ -385,11 +385,11 @@ fn egl_hidden_collection_preview_rebases_surface_positions_at_target_scale_and_z
         let expected_stride = STRIPE_STRIDE as f64 * preview_scale;
         assert_pattern_spacing(&pixels, size, preview, expected_stride);
 
-        let built = fixture.niri().layout.collection_overview_cache_counts();
+        let built = fixture.niri().layout.stack_overview_cache_counts();
         let _ = render_target_preview(&mut fixture, target_index);
         assert_eq!(
             built,
-            fixture.niri().layout.collection_overview_cache_counts(),
+            fixture.niri().layout.stack_overview_cache_counts(),
             "steady preview frames reuse the workspace snapshot and texture"
         );
 
@@ -401,7 +401,7 @@ fn egl_hidden_collection_preview_rebases_surface_positions_at_target_scale_and_z
             render_target_preview(&mut fixture, target_index);
         let reopened_preview =
             matching_preview(&reopened_pixels, reopened_size, &reopened_previews);
-        let after_reopen = fixture.niri().layout.collection_overview_cache_counts();
+        let after_reopen = fixture.niri().layout.stack_overview_cache_counts();
         assert!(
             after_reopen.1 > built.1,
             "opening overview refreshes hidden snapshots"
@@ -418,28 +418,28 @@ fn egl_hidden_collection_preview_rebases_surface_positions_at_target_scale_and_z
         let moved_home_id = fixture
             .niri()
             .layout
-            .collections()
+            .stacks()
             .into_iter()
-            .find(|collection| collection.output.as_deref() == Some(moved_name.as_str()))
+            .find(|stack| stack.output.as_deref() == Some(moved_name.as_str()))
             .unwrap()
             .id;
         fixture.niri().layout.focus_output(&moved_output);
         fixture
             .niri()
             .layout
-            .focus_collection(&niri_config::WorkspaceReference::Id(hidden_collection));
+            .focus_stack(&niri_config::WorkspaceReference::Id(hidden_stack));
         fixture
             .niri()
             .layout
-            .focus_collection(&niri_config::WorkspaceReference::Id(moved_home_id));
+            .focus_stack(&niri_config::WorkspaceReference::Id(moved_home_id));
         fixture.niri_complete_animations();
         let (moved_pixels, moved_size, moved_previews) =
             render_target_preview(&mut fixture, source_index);
         let moved_preview = matching_preview(&moved_pixels, moved_size, &moved_previews);
-        let after_scale_change = fixture.niri().layout.collection_overview_cache_counts();
+        let after_scale_change = fixture.niri().layout.stack_overview_cache_counts();
         assert!(
             after_scale_change.1 > after_reopen.1,
-            "moving a desk to another scale and size rebuilds its hidden preview"
+            "moving a stack to another scale and size rebuilds its hidden preview"
         );
         let moved_preview_scale = fixture.niri().layout.overview_zoom()
             * fixture
@@ -476,7 +476,7 @@ fn egl_hidden_collection_preview_rebases_surface_positions_at_target_scale_and_z
         fixture.double_roundtrip(client);
         let (changed_pixels, changed_size, changed_previews) =
             render_target_preview(&mut fixture, source_index);
-        let after_commit = fixture.niri().layout.collection_overview_cache_counts();
+        let after_commit = fixture.niri().layout.stack_overview_cache_counts();
         assert!(
             after_commit.1 > after_scale_change.1,
             "a committed surface rebuilds its preview texture"
@@ -516,7 +516,7 @@ fn egl_hidden_collection_preview_rebases_surface_positions_at_target_scale_and_z
         parent.commit();
         fixture.double_roundtrip(client);
         let (unmapped_pixels, unmapped_size, _) = render_target_preview(&mut fixture, source_index);
-        let after_unmap = fixture.niri().layout.collection_overview_cache_counts();
+        let after_unmap = fixture.niri().layout.stack_overview_cache_counts();
         assert!(
             after_unmap.1 > after_commit.1,
             "unmapping a surface rebuilds its preview"

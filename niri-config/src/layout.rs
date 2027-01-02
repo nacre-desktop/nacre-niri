@@ -9,7 +9,7 @@ use crate::{BorderRule, Color, FloatOrInt, InsertHintPart, ShadowRule, TabIndica
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
-    pub collections: Collections,
+    pub stacks: Stacks,
     pub focus_ring: FocusRing,
     pub border: Border,
     pub shadow: Shadow,
@@ -30,7 +30,7 @@ pub struct Layout {
 impl Default for Layout {
     fn default() -> Self {
         Self {
-            collections: Collections::default(),
+            stacks: Stacks::default(),
             focus_ring: FocusRing::default(),
             border: Border::default(),
             shadow: Shadow::default(),
@@ -82,19 +82,23 @@ impl MergeWith<LayoutPart> for Layout {
             background_color,
         );
 
-        if let Some(collections) = &part.collections {
-            if let Some(on) = collections.on {
-                self.collections.enabled = on.0;
+        if let Some(stacks) = part.stacks.as_ref().or(part.collections.as_ref()) {
+            if let Some(on) = stacks.on {
+                self.stacks.enabled = on.0;
             }
-            if let Some(off) = collections.off {
-                self.collections.enabled = !off.0;
+            if let Some(off) = stacks.off {
+                self.stacks.enabled = !off.0;
             }
-            // A present block describes the complete configured named-collection list. This
+            if let Some(restore) = stacks.restore_screens {
+                self.stacks.restore_screens = restore.0;
+            }
+            // A present block describes the complete configured named-stack list. This
             // also lets config reloads remove names that were present in the previous config.
-            self.collections.names = collections
-                .collection
+            self.stacks.names = stacks
+                .stack
                 .iter()
-                .map(|collection| collection.name.clone())
+                .chain(&stacks.collection)
+                .map(|stack| stack.name.clone())
                 .collect();
         }
 
@@ -115,7 +119,10 @@ impl MergeWith<LayoutPart> for Layout {
 #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
 pub struct LayoutPart {
     #[knuffel(child)]
-    pub collections: Option<CollectionsPart>,
+    pub stacks: Option<StacksPart>,
+    /// The name of `stacks` until 2027.
+    #[knuffel(child)]
+    pub collections: Option<StacksPart>,
     #[knuffel(child)]
     pub focus_ring: Option<BorderRule>,
     #[knuffel(child)]
@@ -149,32 +156,40 @@ pub struct LayoutPart {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Collections {
+pub struct Stacks {
     pub enabled: bool,
+    /// Put the stacks back on their screens when the same screens are connected again.
+    pub restore_screens: bool,
     pub names: Vec<String>,
 }
 
-impl Default for Collections {
+impl Default for Stacks {
     fn default() -> Self {
         Self {
             enabled: true,
+            restore_screens: true,
             names: Vec::new(),
         }
     }
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
-pub struct CollectionsPart {
+pub struct StacksPart {
     #[knuffel(child)]
     pub on: Option<Flag>,
     #[knuffel(child)]
     pub off: Option<Flag>,
+    #[knuffel(child)]
+    pub restore_screens: Option<Flag>,
+    #[knuffel(children(name = "stack"))]
+    pub stack: Vec<StackPart>,
+    /// The name of `stack` until 2027.
     #[knuffel(children(name = "collection"))]
-    pub collection: Vec<CollectionPart>,
+    pub collection: Vec<StackPart>,
 }
 
 #[derive(knuffel::Decode, Debug, Clone, PartialEq)]
-pub struct CollectionPart {
+pub struct StackPart {
     #[knuffel(argument)]
     pub name: String,
 }

@@ -1,16 +1,15 @@
 pub(crate) use fixture::Fixture;
 
 mod client;
-mod collections;
 mod fixture;
 mod force_close;
 mod inner_edge_push;
 mod keyboard_lock;
 mod scratchpad_pin;
 mod server;
+mod stacks;
 
 mod animations;
-mod collection_persistence;
 mod floating;
 mod frame_callbacks;
 mod fullscreen;
@@ -26,6 +25,7 @@ mod overview_prewarm;
 mod overview_raster;
 mod remove_output;
 mod session_lock;
+mod stack_persistence;
 mod transactions;
 mod wallpaper_damage;
 mod window_opening;

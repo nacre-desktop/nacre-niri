@@ -151,8 +151,11 @@ pub enum Action {
     ForceCloseWindowById(u64),
     SwapWorkspaceWithMonitorNext,
     SwapWorkspaceWithMonitorPrevious,
-    RotateWorkspaceSetsNext,
-    RotateWorkspaceSetsPrevious,
+    RotateStacksNext,
+    RotateStacksPrevious,
+    SwapStackWithMonitorNext,
+    SwapStackWithMonitorPrevious,
+    UndoStackRestore,
     RestoreLastHiddenWindow,
     RestoreCurrentWorkspaceHiddenWindows,
     #[knuffel(skip)]
@@ -230,17 +233,17 @@ pub enum Action {
     FocusWorkspaceUpUnderMouse,
     FocusWorkspace(#[knuffel(argument)] WorkspaceReference),
     FocusWorkspacePrevious,
-    FocusCollectionNext,
-    FocusCollectionPrevious,
-    FocusCollection(#[knuffel(argument)] WorkspaceReference),
-    CreateCollection(#[knuffel(argument)] Option<String>),
-    SetCollectionName(
+    FocusStackNext,
+    FocusStackPrevious,
+    FocusStack(#[knuffel(argument)] WorkspaceReference),
+    CreateStack(#[knuffel(argument)] Option<String>),
+    SetStackName(
         #[knuffel(argument)] WorkspaceReference,
         #[knuffel(argument)] Option<String>,
     ),
-    MoveWindowToCollectionNext,
-    MoveWindowToCollectionPrevious,
-    MoveWindowToCollection(#[knuffel(argument)] WorkspaceReference),
+    MoveWindowToStackNext,
+    MoveWindowToStackPrevious,
+    MoveWindowToStack(#[knuffel(argument)] WorkspaceReference),
     MoveWindowToWorkspaceDown(#[knuffel(property(name = "focus"), default = true)] bool),
     MoveWindowToWorkspaceUp(#[knuffel(property(name = "focus"), default = true)] bool),
     MoveWindowToWorkspace(
@@ -387,10 +390,12 @@ pub enum Action {
     ClearDynamicCastTarget,
     #[knuffel(skip)]
     StopCast(u64),
-    ToggleCollectionsView,
+    ToggleStacksView,
     #[knuffel(skip)]
-    CancelCollectionsView,
-    RemoveCollection(#[knuffel(argument)] Option<WorkspaceReference>),
+    CancelStacksView,
+    #[knuffel(skip)]
+    StartStackRename,
+    RemoveStack(#[knuffel(argument)] Option<WorkspaceReference>),
     ToggleOverview,
     OpenOverview,
     CloseOverview,
@@ -422,6 +427,17 @@ pub enum Action {
     MruSetScope(MruScope),
     #[knuffel(skip)]
     MruCycleScope,
+}
+
+/// The name an action has now, if `name` is one from before 2027.
+fn current_action_name(name: &str) -> Option<String> {
+    match name {
+        "rotate-workspace-sets-next" => Some("rotate-stacks-next".to_owned()),
+        "rotate-workspace-sets-previous" => Some("rotate-stacks-previous".to_owned()),
+        _ => name
+            .contains("collection")
+            .then(|| name.replace("collection", "stack")),
+    }
 }
 
 impl From<niri_ipc::Action> for Action {
@@ -473,8 +489,11 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::SwapWorkspaceWithMonitorPrevious {} => {
                 Self::SwapWorkspaceWithMonitorPrevious
             }
-            niri_ipc::Action::RotateWorkspaceSetsNext {} => Self::RotateWorkspaceSetsNext,
-            niri_ipc::Action::RotateWorkspaceSetsPrevious {} => Self::RotateWorkspaceSetsPrevious,
+            niri_ipc::Action::RotateStacksNext {} => Self::RotateStacksNext,
+            niri_ipc::Action::RotateStacksPrevious {} => Self::RotateStacksPrevious,
+            niri_ipc::Action::SwapStackWithMonitorNext {} => Self::SwapStackWithMonitorNext,
+            niri_ipc::Action::SwapStackWithMonitorPrevious {} => Self::SwapStackWithMonitorPrevious,
+            niri_ipc::Action::UndoStackRestore {} => Self::UndoStackRestore,
             niri_ipc::Action::FullscreenWindow { id: None } => Self::FullscreenWindow,
             niri_ipc::Action::FullscreenWindow { id: Some(id) } => Self::FullscreenWindowById(id),
             niri_ipc::Action::ToggleWindowedFullscreen { id: None } => {
@@ -554,21 +573,19 @@ impl From<niri_ipc::Action> for Action {
                 Self::FocusWorkspace(WorkspaceReference::from(reference))
             }
             niri_ipc::Action::FocusWorkspacePrevious {} => Self::FocusWorkspacePrevious,
-            niri_ipc::Action::FocusCollectionNext {} => Self::FocusCollectionNext,
-            niri_ipc::Action::FocusCollectionPrevious {} => Self::FocusCollectionPrevious,
-            niri_ipc::Action::FocusCollection { reference } => {
-                Self::FocusCollection(WorkspaceReference::from(reference))
+            niri_ipc::Action::FocusStackNext {} => Self::FocusStackNext,
+            niri_ipc::Action::FocusStackPrevious {} => Self::FocusStackPrevious,
+            niri_ipc::Action::FocusStack { reference } => {
+                Self::FocusStack(WorkspaceReference::from(reference))
             }
-            niri_ipc::Action::CreateCollection { name } => Self::CreateCollection(name),
-            niri_ipc::Action::SetCollectionName { reference, name } => {
-                Self::SetCollectionName(WorkspaceReference::from(reference), name)
+            niri_ipc::Action::CreateStack { name } => Self::CreateStack(name),
+            niri_ipc::Action::SetStackName { reference, name } => {
+                Self::SetStackName(WorkspaceReference::from(reference), name)
             }
-            niri_ipc::Action::MoveWindowToCollectionNext {} => Self::MoveWindowToCollectionNext,
-            niri_ipc::Action::MoveWindowToCollectionPrevious {} => {
-                Self::MoveWindowToCollectionPrevious
-            }
-            niri_ipc::Action::MoveWindowToCollection { reference } => {
-                Self::MoveWindowToCollection(WorkspaceReference::from(reference))
+            niri_ipc::Action::MoveWindowToStackNext {} => Self::MoveWindowToStackNext,
+            niri_ipc::Action::MoveWindowToStackPrevious {} => Self::MoveWindowToStackPrevious,
+            niri_ipc::Action::MoveWindowToStack { reference } => {
+                Self::MoveWindowToStack(WorkspaceReference::from(reference))
             }
             niri_ipc::Action::MoveWindowToWorkspaceDown { focus } => {
                 Self::MoveWindowToWorkspaceDown(focus)
@@ -764,9 +781,9 @@ impl From<niri_ipc::Action> for Action {
             }
             niri_ipc::Action::ClearDynamicCastTarget {} => Self::ClearDynamicCastTarget,
             niri_ipc::Action::StopCast { session_id } => Self::StopCast(session_id),
-            niri_ipc::Action::ToggleCollectionsView {} => Self::ToggleCollectionsView,
-            niri_ipc::Action::RemoveCollection { reference } => {
-                Self::RemoveCollection(reference.map(WorkspaceReference::from))
+            niri_ipc::Action::ToggleStacksView {} => Self::ToggleStacksView,
+            niri_ipc::Action::RemoveStack { reference } => {
+                Self::RemoveStack(reference.map(WorkspaceReference::from))
             }
             niri_ipc::Action::ToggleOverview {} => Self::ToggleOverview,
             niri_ipc::Action::OpenOverview {} => Self::OpenOverview,
@@ -971,7 +988,13 @@ where
                     "only one action is allowed per keybind",
                 ));
             }
-            match Action::decode_node(child, ctx) {
+            // Until 2027 stacks were called collections, and existing configs still say so.
+            let renamed = current_action_name(&child.node_name).map(|name| {
+                let mut child = child.clone();
+                *child.node_name = name.into();
+                child
+            });
+            match Action::decode_node(renamed.as_ref().unwrap_or(child), ctx) {
                 Ok(action) => {
                     if !matches!(action, Action::Spawn(_) | Action::SpawnSh(_)) {
                         if let Some(node) = allow_when_locked_node {

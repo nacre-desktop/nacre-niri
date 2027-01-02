@@ -125,9 +125,9 @@ fn restore_actions_are_flag_gated_and_restore_to_source() {
 }
 
 #[test]
-fn pin_action_ipc_survives_workspace_and_collection_switches() {
+fn pin_action_ipc_survives_workspace_and_stack_switches() {
     let mut config = Config::default();
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     let (mut f, client, _) = window(config);
     let output = f.niri_output(1);
     f.niri_state().do_action(Action::ToggleWindowPinned, false);
@@ -145,7 +145,7 @@ fn pin_action_ipc_survives_workspace_and_collection_switches() {
         .windows_for_output(&output)
         .any(|w| w.id().get() == pinned.id));
     f.niri_state()
-        .do_action(Action::CreateCollection(Some("other".into())), false);
+        .do_action(Action::CreateStack(Some("other".into())), false);
     f.niri_complete_animations();
     assert!(snapshot(&mut f).is_pinned);
     assert!(f

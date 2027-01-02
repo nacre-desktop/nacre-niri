@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Nacre (Lamella)
+Comment=Nacre session using the Lamella compositor
+Exec=lamella-session
+Type=Application
+DesktopNames=niri

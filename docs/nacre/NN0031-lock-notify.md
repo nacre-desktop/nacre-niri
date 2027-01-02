@@ -2,7 +2,7 @@
 
 hypridle 0.1.8 normally releases its logind sleep delay inhibitor immediately
 after spawning `before_sleep_cmd`. That can let suspend overtake lock rendering.
-nacre-niri now exposes `hyprland-lock-notify-v1` to unrestricted clients, allowing
+Lamella now exposes `hyprland-lock-notify-v1` to unrestricted clients, allowing
 hypridle to retain the inhibitor until the compositor reports the lock ready.
 
 The protocol XML is vendored unchanged from hyprland-protocols commit

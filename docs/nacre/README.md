@@ -1,4 +1,4 @@
-# Nacre Niri documentation
+# Lamella documentation
 
 These documents describe fork-specific behavior and integration contracts. They supplement the [upstream niri documentation](https://niri-wm.github.io/niri/) and are not general compositor setup guidance.
 
@@ -6,7 +6,7 @@ These documents describe fork-specific behavior and integration contracts. They 
 
 ## Current contracts
 
-- [Workspace collections](NN0001-collections.md) and [collection persistence](collection-persistence.md)
+- [Stacks](NN0001-stacks.md) and [stack persistence](stack-persistence.md)
 - [Layer motion](NN0006-layer-motion.md) and [native layer detach](NN0007-native-detach.md)
 - [Scratchpad pinning](NN0008-scratchpad-pin.md)
 - [Native widths and edge cues](NN0010-native-widths-edges.md), [edge hover cues](NN0019-edge-hover-cues.md) and [sticky inner monitor edges](NN0041-inner-edge-push.md)
@@ -17,6 +17,7 @@ These documents describe fork-specific behavior and integration contracts. They 
 - [No idle wakeup from the fallback frame-callback timer](NN0043-idle-frame-timer.md)
 - [Damage hidden behind opaque windows is dropped](NN0053-opaque-damage.md)
 - [A view of all stacks, and deleting a stack](NN0056-stacks-view.md)
+- [Stacks and screens: rotating, trading, and coming back after a dock](NN0058-stacks-and-screens.md)
 
 ## Historical and integration notes
 

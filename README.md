@@ -1,45 +1,46 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/nacre/images/nacre-niri-horizontal-dark.svg"><img src="docs/nacre/images/nacre-niri-horizontal.svg" width="380" alt="nacre-niri logo"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/nacre/images/lamella-horizontal-dark.svg"><img src="docs/nacre/images/lamella-horizontal.svg" width="380" alt="Lamella logo"></picture></p>
 
 
-Nacre's fork of the [niri](https://github.com/niri-wm/niri) scrollable-tiling
-Wayland compositor. It is niri 26.04 plus the compositor-side features the Nacre
-desktop needs: workspace collections, a scratchpad and pinned windows, screen-edge
-triggers, native panel motion, an overview that reports hover, and a lock that
-fails closed. Most additions have a config switch; turning one off restores
-upstream behaviour. It is not a desktop shell; the Bead shell is maintained in
-the [Nacre repository](https://github.com/nacre-desktop/nacre).
+Lamella is a scrollable-tiling Wayland compositor with **stacks**: piles of workspaces that you
+can flip through, show on any screen, and get back exactly as they were. It is the compositor of
+the [Nacre](https://github.com/nacre-desktop/nacre) desktop and also runs without it.
 
-<p align="center"><img src="docs/nacre/images/nacre-niri-tabbed-column.png" alt="A tabbed column on nacre-niri: three windows stacked as tabs, with the tab indicator configured along the top"></p>
+Lamella is a fork of [niri](https://github.com/niri-wm/niri) by Ivan Molodetskikh and its
+contributors, and most of what makes it good is their work. It is niri 26.04 plus what is listed
+below, reads the same config format and installs beside niri. Most additions have a config switch
+that brings back niri's behaviour. (It was called nacre-niri until January 2027.)
 
-You can run it without Nacre. It installs beside stock niri and reads the same
-config format.
+<p align="center"><img src="docs/nacre/images/lamella-tabbed-column.png" alt="A tabbed column on Lamella: three windows stacked as tabs, with the tab indicator configured along the top"></p>
 
-## What the fork adds
+## What it adds to niri
 
 | Feature | Config | Bindings and IPC |
 | --- | --- | --- |
-| **Workspace collections**: stacks of workspaces with a stable identity independent of their output. Unplug a monitor and its collection waits; plug it back and it returns. | `layout { collections { on; collection "work" {} } }` (on by default) | `focus-collection-next/previous`, `focus-collection`, `create-collection`, `set-collection-name`, `move-window-to-collection[-next/-previous]`; `niri msg collections` |
+| **Stacks**: a stack is a pile of workspaces that belongs to no screen in particular. Each screen shows one, the others wait. | `layout { stacks { on; stack "work" {} } }` (on by default) | `focus-stack[-next/-previous]`, `create-stack`, `remove-stack`, `set-stack-name`, `move-window-to-stack[-next/-previous]`; `lamella msg stacks` |
+| **A view of all stacks**: everything you have open, side by side. Flip through with keys, two or three fingers or the mouse; name, add, delete and drag stacks there. | — | `toggle-stacks-view` ([keys](docs/nacre/NN0056-stacks-view.md)) |
+| **Stacks and screens**: rotate the stacks around your screens, or trade with the screen beside. Plug the same screens in again and every stack goes back to its place. | `layout { stacks { restore-screens; } }` | `rotate-stacks-next/previous`, `swap-stack-with-monitor-next/previous`, `undo-stack-restore` ([details](docs/nacre/NN0058-stacks-and-screens.md)) |
 | **Scratchpad and pinning** | `nacre { scratchpad; window-pinning; }` | `toggle-scratchpad`, `move-window-to-scratchpad`, `scratchpad-show-window ID`, `toggle-window-pinned` |
 | **Edge triggers**: dwell, pressure or velocity on a screen edge fires an action. Nacre uses them for its side panels. | `edge-triggers { left { action { … }; dwell-time-ms 350; } }` | IPC `NacreEdgeTriggerStream`: events `EdgeApproach`, `EdgeHover`, `EdgeTriggered`, `EdgeLeft` |
-| **Overview hover**: the overview reports which workspace or window the pointer is on, so a shell can select without scrolling. | `nacre { overview-hover; }` | IPC `NacreOverviewHoverStream`; `niri msg window-under-cursor` |
+| **Overview hover**: the overview reports which workspace or window the pointer is on, so a shell can select without scrolling. | `nacre { overview-hover; }` | IPC `NacreOverviewHoverStream`; `lamella msg window-under-cursor` |
 | **Layer motion and promotion**: layer surfaces (bars, panels) animate open and close in the compositor and can be promoted to a floating window. | protocols `bead-layer-motion-v1`, `bead-layer-promote-v1` | used by Bead shells |
 | **Proportional X11 widths**: tiled X11 windows stop forcing their minimum width. | `nacre { proportional-x11-widths; }` | — |
 | **Window restore and force close** | `nacre { window-restore; force-close; }` | `restore-last-hidden-window`, `restore-current-workspace-hidden-windows`, `force-close-window` |
-| **Monitor workspace actions**: swap or rotate workspace sets between monitors. | `nacre { monitor-workspace-actions; }` | `swap-workspace-with-monitor-next/previous`, `rotate-workspace-sets-next/previous` |
+| **Monitor workspace actions**: swap single workspaces between monitors. | `nacre { monitor-workspace-actions; }` | `swap-workspace-with-monitor-next/previous` |
 | **Launch workspace affinity**: an app launched with a token opens where it was launched from. | — | IPC `NacrePrepareLaunch` → `NacreLaunchToken` |
 | **Lock readiness and fail-closed lock** | — | `hyprland-lock-notify-v1` lets hypridle delay suspend until every output is locked and drawn; lock acquisition never leaves the session uncovered |
 | **Shake to enlarge the cursor** | `cursor { shake-to-enlarge; }` | — |
 
-`niri msg nacre-capabilities` prints which of these are active. The full
+`lamella msg nacre-capabilities` prints which of these are active. The full
 `nacre { }` block: `overview-hover`, `scratchpad`, `window-pinning`,
 `proportional-x11-widths`, `edge-triggers`, `window-restore`, `force-close`,
 `monitor-workspace-actions`. Each is on by default; `nacre { edge-triggers false; }`
 turns one off.
 
-Default binds the fork ships on top of upstream: `Mod+Tab` toggle overview,
-`Mod+Ctrl+Tab` / `Mod+Ctrl+Shift+Tab` next and previous collection, `Mod+Ctrl+N`
-new collection, `Mod+Ctrl+Shift+Page_Down` / `Page_Up` move the window between
-collections, `Mod+M` maximize column.
+Default binds on top of upstream: `Mod+Tab` toggle overview,
+`Mod+Shift+Tab` the view of all stacks, `Mod+Ctrl+Alt+Left` / `Right` trade stacks
+with the screen beside, `Mod+Ctrl+Tab` / `Mod+Ctrl+Shift+Tab` next and previous stack, `Mod+Ctrl+N`
+new stack, `Mod+Ctrl+Shift+Page_Down` / `Page_Up` move the window between
+stacks, `Mod+M` maximize column.
 
 The map of every change is [docs/nacre/differences-from-niri.md](docs/nacre/differences-from-niri.md);
 each feature's contract is under [docs/nacre/](docs/nacre/README.md). Everything
@@ -49,7 +50,7 @@ else behaves as the [niri wiki](https://niri-wm.github.io/niri/) documents
 ## Install
 
 **Arch and CachyOS, with Nacre:** the Nacre installer adds the signed repository
-that carries `nacre-niri`; choose the nacre-niri session in `nacre setup`.
+that carries `lamella`; choose the Lamella session in `nacre setup`.
 
 **Arch, standalone:**
 
@@ -59,8 +60,8 @@ makepkg -si
 ```
 
 The package depends on stock `niri>=26.04` and keeps it installed for rollback.
-It adds the `nacre-niri-session` wrapper, its own user units and the
-`nacre-niri-fork.desktop` session entry; stock `niri.desktop` is untouched.
+It adds the `lamella-session` wrapper, its own user units and the
+`lamella.desktop` session entry; stock `niri.desktop` is untouched.
 
 **From source:** build prerequisites are upstream's
 ([development setup](https://github.com/niri-wm/niri/blob/main/CONTRIBUTING.md#development-setup)).
@@ -71,21 +72,21 @@ cargo build --release
 ./target/release/niri validate --config resources/default-config.kdl
 ```
 
-The binary is still called `niri`; the Arch package installs it as
-`/usr/bin/nacre-niri`.
+The built program is called `niri`, so that changes from upstream merge easily; the Arch package
+installs it as `/usr/bin/lamella`.
 
 ## Run
 
 Standalone, the session wrapper reads `~/.config/nacre/niri/config.kdl` (or
-Nacre's prepared session when one exists) and, if present, a `nacre-niri.kdl`
+Nacre's prepared session when one exists) and, if present, a `lamella.kdl`
 overlay beside it for fork-only actions. Start with a copy of
-`resources/default-config.kdl`; it already contains the collection binds and the
+`resources/default-config.kdl`; it already contains the stack binds and the
 layer rules Nacre's wallpaper and bar use.
 
 ## How the family fits together
 
 ```text
-nacre-niri   compositor (niri fork): windows, workspaces, collections, lock
+lamella      compositor (niri fork): windows, workspaces, stacks, lock
    ├── nacre        the desktop: bar, launcher, panels, settings, daemon, installer
    │     ├── bead   the shell framework the UI is written with (Rust + Luau, MIT)
    │     └── orient the colour engine that turns a wallpaper into a palette (MIT)

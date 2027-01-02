@@ -1,5 +1,5 @@
 use super::*;
-use crate::layout::collections::STACKS_HOLD_STEP;
+use crate::layout::stacks::STACKS_HOLD_STEP;
 
 fn enabled_layout() -> Layout<TestWindow> {
     Layout::with_options(Clock::with_time(Duration::ZERO), Options::default())
@@ -7,11 +7,18 @@ fn enabled_layout() -> Layout<TestWindow> {
 
 fn shown(layout: &Layout<TestWindow>, output: &str) -> u64 {
     layout
-        .collections()
+        .stacks()
         .iter()
         .find(|c| c.output.as_deref() == Some(output))
         .unwrap()
         .id
+}
+
+/// Screens that return get what the fallback rules give them, not what they showed before.
+fn without_screen_memory(layout: &mut Layout<TestWindow>) {
+    let mut config = Config::default();
+    config.layout.stacks.restore_screens = false;
+    layout.update_config(&config);
 }
 
 fn add_window(layout: &mut Layout<TestWindow>, id: usize) {
@@ -22,7 +29,7 @@ fn add_window(layout: &mut Layout<TestWindow>, id: usize) {
 }
 
 #[test]
-fn collection_swipe_tracks_fraction_of_output_width_and_cancel_keeps_source() {
+fn stack_swipe_tracks_fraction_of_output_width_and_cancel_keeps_source() {
     for width in [1280, 1920] {
         let mut layout = enabled_layout();
         Op::AddOutput(1).apply(&mut layout);
@@ -38,54 +45,54 @@ fn collection_swipe_tracks_fraction_of_output_width_and_cancel_keeps_source() {
         );
         layout.update_output_size(&output);
         let source = shown(&layout, "output1");
-        let target = layout.create_collection(Some("desk".into()));
+        let target = layout.create_stack(Some("desk".into()));
         assert_ne!(source, target);
 
-        assert!(layout.collection_switch_gesture_begin(&output));
+        assert!(layout.stack_switch_gesture_begin(&output));
         assert_eq!(
-            layout.collection_switch_gesture_update(-150., Duration::from_millis(10)),
+            layout.stack_switch_gesture_update(-150., Duration::from_millis(10)),
             Some(output.clone())
         );
         assert!(
             (layout
                 .monitor_for_output(&output)
                 .unwrap()
-                .collection_switch_offset_x
+                .stack_switch_offset_x
                 + f64::from(width) / 2.)
                 .abs()
                 < 0.01
         );
         let (_, incoming_x) = layout
-            .collection_switch_render_workspace(&output)
-            .expect("adjacent desk is rendered during the gesture");
+            .stack_switch_render_workspace(&output)
+            .expect("adjacent stack is rendered during the gesture");
         assert!((incoming_x - f64::from(width) / 2.).abs() < 0.01);
 
-        layout.collection_switch_gesture_end(true);
+        layout.stack_switch_gesture_end(true);
         assert_eq!(shown(&layout, "output1"), target);
-        assert!(layout.collection_switch_render_workspace(&output).is_some());
+        assert!(layout.stack_switch_render_workspace(&output).is_some());
         layout.verify_invariants();
     }
 }
 
 #[test]
-fn first_collection_swipe_frame_uses_only_the_axis_recognition_event() {
+fn first_stack_swipe_frame_uses_only_the_axis_recognition_event() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     let output = layout.outputs().next().unwrap().clone();
-    layout.create_collection(Some("desk".into()));
+    layout.create_stack(Some("desk".into()));
     let width = layout.monitor_for_output(&output).unwrap().view_size().w;
 
-    assert!(layout.collection_switch_gesture_begin(&output));
-    layout.collection_switch_gesture_update(-4., Duration::from_millis(1));
+    assert!(layout.stack_switch_gesture_begin(&output));
+    layout.stack_switch_gesture_update(-4., Duration::from_millis(1));
     let offset = layout
         .monitor_for_output(&output)
         .unwrap()
-        .collection_switch_offset_x;
+        .stack_switch_offset_x;
     assert!((offset + width * 4. / WORKSPACE_GESTURE_MOVEMENT).abs() < 0.01);
 }
 
 #[test]
-fn collection_swipe_to_a_collection_shown_elsewhere_leases_only_on_commit() {
+fn stack_swipe_skips_a_stack_shown_elsewhere() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     Op::AddOutput(2).apply(&mut layout);
@@ -94,27 +101,28 @@ fn collection_swipe_to_a_collection_shown_elsewhere_leases_only_on_commit() {
         .find(|output| output.name() == "output1")
         .unwrap()
         .clone();
+    let elsewhere = shown(&layout, "output2");
+    assert!(!layout.stack_switch_gesture_begin(&output1));
+
+    Op::FocusOutput(1).apply(&mut layout);
+    add_window(&mut layout, 1);
     let source = shown(&layout, "output1");
-    let target = shown(&layout, "output2");
-
-    assert!(layout.collection_switch_gesture_begin(&output1));
-    layout.collection_switch_gesture_update(-180., Duration::from_millis(10));
-    assert_eq!(shown(&layout, "output1"), source);
-    assert_eq!(shown(&layout, "output2"), target);
-    layout.collection_switch_gesture_end(true);
-    assert_eq!(shown(&layout, "output1"), source);
-    assert_eq!(shown(&layout, "output2"), target);
-
-    assert!(layout.collection_switch_gesture_begin(&output1));
-    layout.collection_switch_gesture_update(-180., Duration::from_millis(20));
-    layout.collection_switch_gesture_end(false);
-    assert_eq!(shown(&layout, "output1"), target);
-    assert_eq!(shown(&layout, "output2"), source);
+    let target = layout.create_stack(Some("desk".into()));
+    layout.focus_stack(&WorkspaceReference::Id(source));
+    for commit in [false, true] {
+        assert!(layout.stack_switch_gesture_begin(&output1));
+        layout.stack_switch_gesture_update(-180., Duration::from_millis(10));
+        assert_eq!(shown(&layout, "output1"), source);
+        layout.stack_switch_gesture_end(!commit);
+        let expected = if commit { target } else { source };
+        assert_eq!(shown(&layout, "output1"), expected);
+        assert_eq!(shown(&layout, "output2"), elsewhere);
+    }
     layout.verify_invariants();
 }
 
 #[test]
-fn incoming_collection_fit_transform_matches_different_output_size_and_scale() {
+fn incoming_stack_fit_transform_matches_different_output_size_and_scale() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     Op::AddOutput(2).apply(&mut layout);
@@ -154,71 +162,77 @@ fn incoming_collection_fit_transform_matches_different_output_size_and_scale() {
         .active_workspace_ref()
         .id()
         .get();
-    assert!(layout.collection_switch_gesture_begin(&output1));
-    layout.collection_switch_gesture_update(-180., Duration::from_millis(10));
+    // The stack of an unplugged screen keeps that screen's size until it is shown.
+    Op::FocusOutput(1).apply(&mut layout);
+    add_window(&mut layout, 1);
+    Op::FocusOutput(2).apply(&mut layout);
+    add_window(&mut layout, 2);
+    layout.remove_output(&output2);
+    assert!(layout.stack_switch_gesture_begin(&output1));
+    layout.stack_switch_gesture_update(-180., Duration::from_millis(10));
     let (incoming, incoming_x) = layout
-        .collection_switch_render_workspace(&output1)
-        .expect("desk from the other output is available to preview");
+        .stack_switch_render_workspace(&output1)
+        .expect("stack of the unplugged output is available to preview");
     assert_eq!(incoming.view_size(), Size::from((900., 600.)));
     assert_eq!(incoming_x, 160.);
     let expected = (0.5, Point::from((135., 0.)));
     assert_eq!(
-        layout.collection_switch_transform_for_workspace(&output1, incoming.id().get()),
+        layout.stack_switch_transform_for_workspace(&output1, incoming.id().get()),
         Some(expected)
     );
     let outgoing = layout
-        .collection_switch_transform_for_workspace(&output1, outgoing_id)
-        .expect("outgoing desk retains its swipe translation");
+        .stack_switch_transform_for_workspace(&output1, outgoing_id)
+        .expect("outgoing stack retains its swipe translation");
     assert_eq!(outgoing.0, 1.);
     assert_eq!(outgoing.1.x, -240.);
-    assert!(layout.collection_switch_involves_workspace(&output1, outgoing_id));
-    assert!(layout.collection_switch_involves_workspace(&output1, incoming.id().get()));
+    assert!(layout.stack_switch_involves_workspace(&output1, outgoing_id));
+    assert!(layout.stack_switch_involves_workspace(&output1, incoming.id().get()));
 }
 
 #[test]
-fn collection_swipe_retarget_and_hotplug_clear_transient_state() {
+fn stack_swipe_retarget_and_hotplug_clear_transient_state() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     let output = layout.outputs().next().unwrap().clone();
-    layout.create_collection(Some("desk".into()));
+    layout.create_stack(Some("desk".into()));
 
-    assert!(layout.collection_switch_gesture_begin(&output));
-    layout.collection_switch_gesture_update(-180., Duration::ZERO);
-    layout.collection_switch_gesture_end(false);
-    assert!(layout.collection_switch_render_workspace(&output).is_some());
+    assert!(layout.stack_switch_gesture_begin(&output));
+    layout.stack_switch_gesture_update(-180., Duration::ZERO);
+    layout.stack_switch_gesture_end(false);
+    assert!(layout.stack_switch_render_workspace(&output).is_some());
 
-    // Starting a new gesture catches the in-flight settling animation and keeps the other desk
+    // Starting a new gesture catches the in-flight settling animation and keeps the other stack
     // available for drawing while the new finger delta retargets the transition.
-    assert!(layout.collection_switch_gesture_begin(&output));
-    layout.collection_switch_gesture_update(30., Duration::from_millis(10));
-    assert!(layout.collection_switch_render_workspace(&output).is_some());
+    assert!(layout.stack_switch_gesture_begin(&output));
+    layout.stack_switch_gesture_update(30., Duration::from_millis(10));
+    assert!(layout.stack_switch_render_workspace(&output).is_some());
 
     layout.remove_output(&output);
-    assert!(layout.collection_switch_render_workspace(&output).is_none());
+    assert!(layout.stack_switch_render_workspace(&output).is_none());
     assert!(layout
         .monitors()
-        .all(|monitor| !monitor.collection_switch_active));
+        .all(|monitor| !monitor.stack_switch_active));
     layout.verify_invariants();
 }
 
 #[test]
-fn one_collection_does_not_start_a_horizontal_transition() {
+fn one_stack_does_not_start_a_horizontal_transition() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     let output = layout.outputs().next().unwrap().clone();
-    assert!(!layout.collection_switch_gesture_available(&output));
-    assert!(!layout.collection_switch_gesture_begin(&output));
+    assert!(!layout.stack_switch_gesture_available(&output));
+    assert!(!layout.stack_switch_gesture_begin(&output));
 }
 
 #[test]
 fn unname_and_disable_clear_persisted_workspace_retention() {
     let mut config = Config::default();
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     let mut layout = Layout::new(Clock::with_time(Duration::ZERO), &config);
     Op::AddOutput(1).apply(&mut layout);
     let output = layout.outputs().next().unwrap().clone();
-    let first = layout.create_collection(Some("desk".into()));
-    let workspace_id = layout.collection_active_workspace(first).unwrap();
+    let first = layout.create_stack(Some("desk".into()));
+    let workspace_id = layout.stack_active_workspace(first).unwrap();
     layout
         .monitor_for_output_mut(&output)
         .unwrap()
@@ -226,9 +240,9 @@ fn unname_and_disable_clear_persisted_workspace_retention() {
         .iter_mut()
         .find(|workspace| workspace.id() == workspace_id)
         .unwrap()
-        .set_collection_persistent(true);
+        .set_stack_persistent(true);
 
-    assert!(layout.set_collection_name(&WorkspaceReference::Id(first), None));
+    assert!(layout.set_stack_name(&WorkspaceReference::Id(first), None));
     assert!(!layout
         .monitor_for_output(&output)
         .unwrap()
@@ -236,10 +250,10 @@ fn unname_and_disable_clear_persisted_workspace_retention() {
         .iter()
         .find(|workspace| workspace.id() == workspace_id)
         .unwrap()
-        .collection_persistent());
+        .stack_persistent());
 
-    let second = layout.create_collection(Some("desk-two".into()));
-    let workspace_id = layout.collection_active_workspace(second).unwrap();
+    let second = layout.create_stack(Some("stack-two".into()));
+    let workspace_id = layout.stack_active_workspace(second).unwrap();
     layout
         .monitor_for_output_mut(&output)
         .unwrap()
@@ -247,37 +261,38 @@ fn unname_and_disable_clear_persisted_workspace_retention() {
         .iter_mut()
         .find(|workspace| workspace.id() == workspace_id)
         .unwrap()
-        .set_collection_persistent(true);
-    config.layout.collections.enabled = false;
+        .set_stack_persistent(true);
+    config.layout.stacks.enabled = false;
     layout.update_config(&config);
     assert!(layout
         .monitors()
         .flat_map(|monitor| &monitor.workspaces)
-        .all(|workspace| !workspace.collection_persistent()));
+        .all(|workspace| !workspace.stack_persistent()));
     layout.verify_invariants();
 }
 
 #[test]
-fn unplug_keeps_collection_detached() {
+fn unplug_keeps_stack_detached() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
+    add_window(&mut layout, 9);
     let laptop = shown(&layout, "output1");
     Op::AddOutput(2).apply(&mut layout);
     Op::FocusOutput(2).apply(&mut layout);
     add_window(&mut layout, 1);
     let external = shown(&layout, "output2");
     let workspace_ids = layout
-        .collections()
+        .stacks()
         .into_iter()
         .find(|c| c.id == external)
         .unwrap()
         .workspace_ids;
     Op::RemoveOutput(2).apply(&mut layout);
-    let collections = layout.collections();
-    let detached = collections.iter().find(|c| c.id == external).unwrap();
+    let stacks = layout.stacks();
+    let detached = stacks.iter().find(|c| c.id == external).unwrap();
     assert!(detached.output.is_none());
     assert_eq!(detached.workspace_ids, workspace_ids);
-    let laptop = collections.iter().find(|c| c.id == laptop).unwrap();
+    let laptop = stacks.iter().find(|c| c.id == laptop).unwrap();
     assert!(laptop
         .workspace_ids
         .iter()
@@ -287,7 +302,7 @@ fn unplug_keeps_collection_detached() {
 }
 
 #[test]
-fn replug_restores_collection_and_laptop_previous() {
+fn replug_restores_stack_and_laptop_previous() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
@@ -297,7 +312,7 @@ fn replug_restores_collection_and_laptop_previous() {
     add_window(&mut layout, 2);
     let external = shown(&layout, "output2");
     Op::RemoveOutput(2).apply(&mut layout);
-    layout.focus_collection(&WorkspaceReference::Id(external));
+    layout.focus_stack(&WorkspaceReference::Id(external));
     assert_eq!(shown(&layout, "output1"), external);
     Op::AddOutput(2).apply(&mut layout);
     assert_eq!(shown(&layout, "output2"), external);
@@ -306,8 +321,9 @@ fn replug_restores_collection_and_laptop_previous() {
 }
 
 #[test]
-fn replug_after_connected_swap_restores_both_home_collections() {
+fn replug_after_connected_swap_restores_both_home_stacks() {
     let mut layout = enabled_layout();
+    without_screen_memory(&mut layout);
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
     let laptop = shown(&layout, "output1");
@@ -316,27 +332,27 @@ fn replug_after_connected_swap_restores_both_home_collections() {
     add_window(&mut layout, 2);
     let external = shown(&layout, "output2");
     Op::FocusOutput(1).apply(&mut layout);
-    layout.focus_collection(&WorkspaceReference::Id(external));
+    layout.focus_stack(&WorkspaceReference::Id(external));
     assert_eq!(shown(&layout, "output2"), laptop);
     Op::RemoveOutput(2).apply(&mut layout);
     Op::AddOutput(2).apply(&mut layout);
     assert_eq!(shown(&layout, "output1"), laptop);
     assert_eq!(shown(&layout, "output2"), external);
-    assert_eq!(layout.collections().len(), 2);
+    assert_eq!(layout.stacks().len(), 2);
     layout.verify_invariants();
 }
 
 #[test]
-fn first_output_uses_first_configured_collection_without_mru_history() {
+fn first_output_uses_first_configured_stack_without_mru_history() {
     let mut options = Options::default();
-    options.layout.collections.names = vec!["configured-first".into(), "configured-second".into()];
+    options.layout.stacks.names = vec!["configured-first".into(), "configured-second".into()];
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     Op::AddOutput(1).apply(&mut layout);
 
     let configured: Vec<_> = layout
-        .collections
+        .stacks
         .iter()
-        .filter(|collection| collection.configured_name.is_some())
+        .filter(|stack| stack.configured_name.is_some())
         .collect();
     assert_eq!(configured.len(), 2);
     assert_eq!(configured[0].name.as_deref(), Some("configured-first"));
@@ -350,38 +366,38 @@ fn first_output_uses_first_configured_collection_without_mru_history() {
 fn reconnect_after_all_outputs_removed_prefers_recent_hidden_desk_over_unused_config() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
-    let recent = layout.create_collection(Some("recently-used".into()));
+    let recent = layout.create_stack(Some("recently-used".into()));
     add_window(&mut layout, 91);
 
     let mut options = Options::clone(&layout.options);
-    options.layout.collections.names = vec!["unused-config".into()];
+    options.layout.stacks.names = vec!["unused-config".into()];
     layout.update_options(options);
     let unused_config = layout
-        .collections
+        .stacks
         .iter()
-        .find(|collection| collection.configured_name.as_deref() == Some("unused-config"))
+        .find(|stack| stack.configured_name.as_deref() == Some("unused-config"))
         .unwrap()
         .id;
     assert!(layout
-        .collections
+        .stacks
         .iter()
-        .find(|collection| collection.id == unused_config)
+        .find(|stack| stack.id == unused_config)
         .unwrap()
         .workspaces
         .iter()
         .all(|workspace| !workspace.has_windows()));
 
     Op::RemoveOutput(1).apply(&mut layout);
-    assert_eq!(layout.collection_recent_use.last(), Some(&recent));
-    let collection_count = layout.collections.len();
+    assert_eq!(layout.stack_recent_use.last(), Some(&recent));
+    let stack_count = layout.stacks.len();
     Op::AddOutput(2).apply(&mut layout);
 
     assert_eq!(shown(&layout, "output2"), recent);
-    assert_eq!(layout.collections.len(), collection_count);
+    assert_eq!(layout.stacks.len(), stack_count);
     assert!(layout
-        .collections
+        .stacks
         .iter()
-        .find(|collection| collection.id == unused_config)
+        .find(|stack| stack.id == unused_config)
         .unwrap()
         .original_output
         .is_none());
@@ -390,8 +406,9 @@ fn reconnect_after_all_outputs_removed_prefers_recent_hidden_desk_over_unused_co
 }
 
 #[test]
-fn replug_after_focusing_current_borrowed_collection_does_not_duplicate_it() {
+fn replug_after_focusing_current_borrowed_stack_does_not_duplicate_it() {
     let mut layout = enabled_layout();
+    without_screen_memory(&mut layout);
     Op::AddOutput(5).apply(&mut layout);
     let output5_home = shown(&layout, "output5");
     Op::AddOutput(1).apply(&mut layout);
@@ -399,9 +416,9 @@ fn replug_after_focusing_current_borrowed_collection_does_not_duplicate_it() {
     check_ops_on_layout(
         &mut layout,
         [
-            Op::CycleCollection(false),
+            Op::SwapStackWithMonitor(false),
             Op::RemoveOutput(5),
-            Op::FocusCollection(1),
+            Op::FocusStack(1),
             Op::AddScaledOutput {
                 id: 5,
                 scale: 1.0,
@@ -415,8 +432,9 @@ fn replug_after_focusing_current_borrowed_collection_does_not_duplicate_it() {
 }
 
 #[test]
-fn replug_does_not_swap_away_for_a_return_collection_already_shown_elsewhere() {
+fn replug_does_not_swap_away_for_a_return_stack_already_shown_elsewhere() {
     let mut layout = enabled_layout();
+    without_screen_memory(&mut layout);
     Op::AddOutput(5).apply(&mut layout);
     Op::AddOutput(1).apply(&mut layout);
     Op::AddOutput(2).apply(&mut layout);
@@ -424,13 +442,13 @@ fn replug_does_not_swap_away_for_a_return_collection_already_shown_elsewhere() {
     let returning = shown(&layout, "output5");
     let already_shown = shown(&layout, "output2");
     Op::FocusOutput(1).apply(&mut layout);
-    layout.focus_collection(&WorkspaceReference::Id(returning));
+    layout.focus_stack(&WorkspaceReference::Id(returning));
     assert_eq!(shown(&layout, "output1"), returning);
     Op::RemoveOutput(5).apply(&mut layout);
 
-    // A remembered return can become stale when its collection is shown on another output.
+    // A remembered return can become stale when its stack is shown on another output.
     layout
-        .collection_returns
+        .stack_returns
         .insert("output1".to_owned(), already_shown);
 
     Op::AddScaledOutput {
@@ -447,9 +465,10 @@ fn replug_does_not_swap_away_for_a_return_collection_already_shown_elsewhere() {
 }
 
 #[test]
-fn emptied_detached_collection_is_removed() {
+fn emptied_detached_stack_is_removed() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
+    add_window(&mut layout, 9);
     Op::AddOutput(2).apply(&mut layout);
     Op::FocusOutput(2).apply(&mut layout);
     add_window(&mut layout, 1);
@@ -458,23 +477,23 @@ fn emptied_detached_collection_is_removed() {
     Op::CloseWindow(1).apply(&mut layout);
     layout.refresh(true);
     assert!(!layout.has_window(&1));
-    assert!(!layout.collections().iter().any(|c| c.id == external));
+    assert!(!layout.stacks().iter().any(|c| c.id == external));
     layout.verify_invariants();
 }
 
 #[test]
-fn laptop_virtual_collection_rotates() {
+fn laptop_virtual_stack_rotates() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
     let first = shown(&layout, "output1");
-    layout.create_collection(Some("desk".to_owned()));
+    layout.create_stack(Some("desk".to_owned()));
     let second = shown(&layout, "output1");
     assert_ne!(first, second);
     add_window(&mut layout, 2);
-    layout.focus_collection_previous();
+    layout.focus_stack_previous();
     assert_eq!(shown(&layout, "output1"), first);
-    layout.focus_collection_next();
+    layout.focus_stack_next();
     assert_eq!(shown(&layout, "output1"), second);
     layout.verify_invariants();
 }
@@ -484,21 +503,15 @@ fn empty_laptop_home_remains_available_and_empty_virtual_desk_expires() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     let home = shown(&layout, "output1");
-    let desk = layout.create_collection(None);
-    assert_ne!(home, desk);
-    layout.focus_collection_previous();
+    let stack = layout.create_stack(None);
+    assert_ne!(home, stack);
+    layout.focus_stack_previous();
     assert_eq!(shown(&layout, "output1"), home);
-    assert!(layout
-        .collections()
-        .iter()
-        .any(|collection| collection.id == desk));
+    assert!(layout.stacks().iter().any(|other| other.id == stack));
     layout.clock.set_complete_instantly(true);
     layout.update_render_elements(None);
     layout.clock.set_complete_instantly(false);
-    assert!(!layout
-        .collections()
-        .iter()
-        .any(|collection| collection.id == desk));
+    assert!(!layout.stacks().iter().any(|other| other.id == stack));
     layout.verify_invariants();
 }
 
@@ -506,7 +519,7 @@ fn empty_laptop_home_remains_available_and_empty_virtual_desk_expires() {
 fn hiding_last_window_keeps_persistent_slot_with_empty_workspace_above_first() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
-    layout.create_collection(Some("persistent-home".into()));
+    layout.create_stack(Some("persistent-home".into()));
     add_window(&mut layout, 51);
     let output = layout.outputs().next().unwrap().clone();
     layout
@@ -515,7 +528,7 @@ fn hiding_last_window_keeps_persistent_slot_with_empty_workspace_above_first() {
         .workspaces
         .last_mut()
         .unwrap()
-        .set_collection_persistent(true);
+        .set_stack_persistent(true);
 
     let mut options = Options::clone(&layout.options);
     options.layout.empty_workspace_above_first = true;
@@ -543,7 +556,7 @@ fn hiding_last_window_keeps_persistent_slot_with_empty_workspace_above_first() {
     assert_eq!(monitor.workspaces.len(), 2);
     assert!(!monitor.workspaces[0].has_windows_or_name());
     assert_eq!(monitor.workspaces[1].id(), retained);
-    assert!(monitor.workspaces[1].collection_persistent());
+    assert!(monitor.workspaces[1].stack_persistent());
     assert!(!monitor.workspaces[1].has_windows());
     layout.verify_invariants();
 }
@@ -551,7 +564,7 @@ fn hiding_last_window_keeps_persistent_slot_with_empty_workspace_above_first() {
 #[test]
 fn restored_persistent_slot_survives_workspace_move_and_scratchpad_hide() {
     let mut options = Options::default();
-    options.layout.collections.names = vec!["collection2".into(), "collection3".into()];
+    options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     check_ops_on_layout(
         &mut layout,
@@ -560,8 +573,8 @@ fn restored_persistent_slot_survives_workspace_move_and_scratchpad_hide() {
             Op::AddWindow {
                 params: TestWindowParams::new(1),
             },
-            Op::CreateCollection(Some(9)),
-            Op::CreateCollection(Some(3)),
+            Op::CreateStack(Some(9)),
+            Op::CreateStack(Some(3)),
             Op::AddOutput(2),
             Op::RemoveOutput(1),
         ],
@@ -573,8 +586,8 @@ fn restored_persistent_slot_survives_workspace_move_and_scratchpad_hide() {
             Op::UpdateConfig {
                 layout_config: Box::new(niri_config::LayoutPart::default()),
             },
-            Op::RestoreCollectionState,
-            Op::CycleCollection(false),
+            Op::RestoreStackState,
+            Op::CycleStack(false),
             Op::AddWindow {
                 params: TestWindowParams::new(4),
             },
@@ -595,8 +608,8 @@ fn restored_persistent_slot_survives_workspace_move_and_scratchpad_hide() {
 
 fn layout_with_unnamed_desk_during_workspace_switch() -> (Layout<TestWindow>, u64) {
     let mut options = Options::default();
-    options.layout.collections.enabled = true;
-    options.layout.collections.names = vec!["collection2".into(), "collection3".into()];
+    options.layout.stacks.enabled = true;
+    options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     check_ops_on_layout(
         &mut layout,
@@ -605,10 +618,16 @@ fn layout_with_unnamed_desk_during_workspace_switch() -> (Layout<TestWindow>, u6
             Op::AddWindow {
                 params: TestWindowParams::new(1),
             },
-            Op::CreateCollection(Some(9)),
-            Op::CreateCollection(Some(3)),
+            Op::CreateStack(Some(9)),
+            Op::CreateStack(Some(3)),
             Op::AddOutput(2),
+            Op::FocusOutput(2),
+            Op::AddWindow {
+                params: TestWindowParams::new(20),
+            },
+            Op::FocusOutput(1),
             Op::RemoveOutput(1),
+            Op::CloseWindow(20),
         ],
     );
     check_ops_on_layout(
@@ -623,92 +642,92 @@ fn layout_with_unnamed_desk_during_workspace_switch() -> (Layout<TestWindow>, u6
             Op::AddWindow {
                 params: TestWindowParams::new(2),
             },
-            Op::CreateCollection(Some(2)),
+            Op::CreateStack(Some(2)),
             Op::FocusWindowPrevious,
             Op::FocusWorkspaceDown,
-            Op::RestoreCollectionState,
+            Op::RestoreStackState,
             Op::FocusWorkspaceByReference(WorkspaceReferenceOp::Index(1)),
         ],
     );
 
     let reference = WorkspaceReference::Index(1);
-    let renamed_collection = layout
-        .collections
+    let renamed_stack = layout
+        .stacks
         .iter()
         .enumerate()
-        .find(|(index, collection)| collection.matches_reference(&reference, *index))
-        .map(|(_, collection)| collection.id)
-        .expect("the configured collection index exists before unname");
-    Op::RenameCollection {
+        .find(|(index, stack)| stack.matches_reference(&reference, *index))
+        .map(|(_, stack)| stack.id)
+        .expect("the configured stack index exists before unname");
+    Op::RenameStack {
         reference: 1,
         name: None,
     }
     .apply(&mut layout);
     layout.verify_invariants();
-    (layout, renamed_collection)
+    (layout, renamed_stack)
 }
 
 #[test]
 fn unname_during_workspace_switch_defers_then_clears_row_retention() {
-    let (mut layout, renamed_collection) = layout_with_unnamed_desk_during_workspace_switch();
-    assert!(layout.deferred_collection_retention_cleanup);
+    let (mut layout, renamed_stack) = layout_with_unnamed_desk_during_workspace_switch();
+    assert!(layout.deferred_stack_retention_cleanup);
     let monitor = layout
         .monitors()
-        .find(|monitor| monitor.collection_id == Some(renamed_collection))
+        .find(|monitor| monitor.stack_id == Some(renamed_stack))
         .unwrap();
     assert!(monitor
         .workspaces
         .iter()
-        .any(|workspace| workspace.collection_persistent()));
+        .any(|workspace| workspace.stack_persistent()));
 
     layout.clock.set_complete_instantly(true);
     layout.advance_animations();
     layout.clock.set_complete_instantly(false);
-    assert!(!layout.deferred_collection_retention_cleanup);
+    assert!(!layout.deferred_stack_retention_cleanup);
     let monitor = layout
         .monitors()
-        .find(|monitor| monitor.collection_id == Some(renamed_collection))
+        .find(|monitor| monitor.stack_id == Some(renamed_stack))
         .unwrap();
     assert!(monitor.workspaces.len() != 2);
     assert!(monitor
         .workspaces
         .iter()
-        .all(|workspace| !workspace.collection_persistent()));
+        .all(|workspace| !workspace.stack_persistent()));
     layout.verify_invariants();
 }
 
 #[test]
 fn canceled_workspace_switch_flushes_deferred_row_retention_on_refresh() {
-    let (mut layout, renamed_collection) = layout_with_unnamed_desk_during_workspace_switch();
-    assert!(layout.deferred_collection_retention_cleanup);
+    let (mut layout, renamed_stack) = layout_with_unnamed_desk_during_workspace_switch();
+    assert!(layout.deferred_stack_retention_cleanup);
 
     layout.move_workspace_down();
     assert!(layout.active_monitor().unwrap().workspace_switch.is_none());
     layout.refresh(false);
 
-    assert!(!layout.deferred_collection_retention_cleanup);
+    assert!(!layout.deferred_stack_retention_cleanup);
     let monitor = layout
         .monitors()
-        .find(|monitor| monitor.collection_id == Some(renamed_collection))
+        .find(|monitor| monitor.stack_id == Some(renamed_stack))
         .unwrap();
     assert!(monitor
         .workspaces
         .iter()
-        .all(|workspace| !workspace.collection_persistent()));
+        .all(|workspace| !workspace.stack_persistent()));
     layout.verify_invariants();
 }
 
 #[test]
-fn move_window_between_collections_preserves_window() {
+fn move_window_between_stacks_preserves_window() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
     let first = shown(&layout, "output1");
-    layout.create_collection(Some("desk".to_owned()));
+    layout.create_stack(Some("desk".to_owned()));
     add_window(&mut layout, 2);
-    layout.move_window_to_collection(&WorkspaceReference::Id(first));
+    layout.move_window_to_stack(&WorkspaceReference::Id(first));
     assert!(layout.has_window(&2));
-    layout.focus_collection(&WorkspaceReference::Id(first));
+    layout.focus_stack(&WorkspaceReference::Id(first));
     assert!(layout.active_workspace().unwrap().has_window(&2));
     layout.verify_invariants();
 }
@@ -719,11 +738,11 @@ fn overview_hit_testing_selects_detached_column() {
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
     let first = shown(&layout, "output1");
-    layout.create_collection(Some("other".to_owned()));
+    layout.create_stack(Some("other".to_owned()));
     add_window(&mut layout, 2);
     let other = shown(&layout, "output1");
-    let target = layout.collection_active_workspace(other).unwrap();
-    layout.focus_collection(&WorkspaceReference::Id(first));
+    let target = layout.stack_active_workspace(other).unwrap();
+    layout.focus_stack(&WorkspaceReference::Id(first));
     layout.toggle_stacks_view();
     layout.clock.set_complete_instantly(true);
     layout.advance_animations();
@@ -739,9 +758,9 @@ fn overview_hit_testing_selects_detached_column() {
         .1
         .current_output()
         .is_none());
-    let columns = super::super::collection_overview::columns(
+    let columns = super::super::stack_overview::columns(
         layout
-            .collections()
+            .stacks()
             .iter()
             .map(|c| (c.id, 1280. * layout.overview_zoom())),
         first,
@@ -755,7 +774,7 @@ fn overview_hit_testing_selects_detached_column() {
     let camera = layout.active_monitor().unwrap().workspace_render_idx();
     // The workspace center may be empty: test windows keep a small client buffer until
     // their first configure acknowledgement. Aim inside the actual rendered tile.
-    let (workspace, geometry, zoom) = layout.collection_window_preview(&output, &2).unwrap();
+    let (workspace, geometry, zoom) = layout.stack_window_preview(&output, &2).unwrap();
     let (tile, position, _) = workspace
         .tiles_with_render_positions()
         .find(|(tile, _, visible)| *visible && tile.window().id() == &2)
@@ -839,9 +858,9 @@ fn overview_hover_selects_visible_workspace_without_moving_camera() {
 }
 
 #[test]
-fn overview_hover_works_when_collections_are_disabled() {
+fn overview_hover_works_when_stacks_are_disabled() {
     let mut options = Options::default();
-    options.layout.collections.enabled = false;
+    options.layout.stacks.enabled = false;
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
@@ -895,24 +914,24 @@ fn disabling_overview_hover_clears_hover_camera_state() {
 }
 
 #[test]
-fn overview_drag_moves_window_into_hidden_collection() {
+fn overview_drag_moves_window_into_hidden_stack() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
     let first = shown(&layout, "output1");
-    layout.create_collection(Some("other".to_owned()));
+    layout.create_stack(Some("other".to_owned()));
     add_window(&mut layout, 2);
     let other = shown(&layout, "output1");
-    let target = layout.collection_active_workspace(other).unwrap();
-    layout.focus_collection(&WorkspaceReference::Id(first));
+    let target = layout.stack_active_workspace(other).unwrap();
+    layout.focus_stack(&WorkspaceReference::Id(first));
     layout.toggle_stacks_view();
     layout.clock.set_complete_instantly(true);
     layout.advance_animations();
     layout.clock.set_complete_instantly(false);
     let output = layout.active_output().unwrap().clone();
-    let columns = super::super::collection_overview::columns(
+    let columns = super::super::stack_overview::columns(
         layout
-            .collections()
+            .stacks()
             .iter()
             .map(|c| (c.id, 1280. * layout.overview_zoom())),
         first,
@@ -958,27 +977,27 @@ fn overview_drop_hits_hidden_desk_column_with_two_outputs_at_both_scales() {
             .unwrap()
             .clone();
         add_window(&mut layout, 31);
-        let source = layout.collection_for_output(&output).unwrap();
-        let target = layout.create_collection(Some("drop-target".into()));
+        let source = layout.stack_for_output(&output).unwrap();
+        let target = layout.create_stack(Some("drop-target".into()));
         add_window(&mut layout, 32);
         add_window(&mut layout, 33);
         add_window(&mut layout, 34);
-        layout.focus_collection(&WorkspaceReference::Id(source));
-        let target_workspace = layout.collection_active_workspace(target).unwrap();
+        layout.focus_stack(&WorkspaceReference::Id(source));
+        let target_workspace = layout.stack_active_workspace(target).unwrap();
         layout.toggle_stacks_view();
         layout.clock.set_complete_instantly(true);
         layout.advance_animations();
         layout.clock.set_complete_instantly(false);
         let preview = layout
-            .collection_previews(&output)
+            .stack_previews(&output)
             .into_iter()
             .find(|preview| preview.id == target)
-            .expect("hidden desk preview is present on source output");
-        let columns = super::super::collection_overview::columns(
+            .expect("hidden stack preview is present on source output");
+        let columns = super::super::stack_overview::columns(
             layout
-                .collections()
+                .stacks()
                 .iter()
-                .map(|collection| (collection.id, 1280. * layout.overview_zoom())),
+                .map(|stack| (stack.id, 1280. * layout.overview_zoom())),
             source,
             (1280., 720.).into(),
             1.,
@@ -1043,20 +1062,20 @@ fn empty_hidden_source_is_kept_until_overview_drop_finishes() {
         .find(|output| output.name() == "output1")
         .unwrap()
         .clone();
-    let source = layout.create_collection(None);
+    let source = layout.create_stack(None);
     add_window(&mut layout, 41);
-    let target = layout.create_collection(Some("destination".into()));
+    let target = layout.create_stack(Some("destination".into()));
     add_window(&mut layout, 42);
     add_window(&mut layout, 43);
-    let current = layout.create_collection(None);
-    layout.focus_collection(&WorkspaceReference::Id(current));
-    let source_workspace = layout.collection_active_workspace(source).unwrap();
-    let target_workspace = layout.collection_active_workspace(target).unwrap();
+    let current = layout.create_stack(None);
+    layout.focus_stack(&WorkspaceReference::Id(current));
+    let source_workspace = layout.stack_active_workspace(source).unwrap();
+    let target_workspace = layout.stack_active_workspace(target).unwrap();
     layout.toggle_stacks_view();
     layout.clock.set_complete_instantly(true);
     layout.advance_animations();
     layout.clock.set_complete_instantly(false);
-    let previews = layout.collection_previews(&output);
+    let previews = layout.stack_previews(&output);
     let source_preview = previews
         .iter()
         .find(|preview| preview.id == source)
@@ -1081,12 +1100,9 @@ fn empty_hidden_source_is_kept_until_overview_drop_finishes() {
     };
     assert!(layout.interactive_move_begin(41, &output, from));
     assert!(layout.interactive_move_update(&41, (300., 0.).into(), output, to));
+    assert!(layout.stacks().iter().any(|stack| stack.id == source));
     assert!(layout
-        .collections()
-        .iter()
-        .any(|collection| collection.id == source));
-    assert!(layout
-        .collection_workspaces(source)
+        .stack_workspaces(source)
         .all(|workspace| !workspace.has_windows()));
     layout.interactive_move_end(&41);
     assert!(layout
@@ -1094,10 +1110,7 @@ fn empty_hidden_source_is_kept_until_overview_drop_finishes() {
         .unwrap()
         .1
         .has_window(&41));
-    assert!(!layout
-        .collections()
-        .iter()
-        .any(|collection| collection.id == source));
+    assert!(!layout.stacks().iter().any(|stack| stack.id == source));
     let moved = layout
         .find_workspace_by_id(target_workspace)
         .unwrap()
@@ -1110,7 +1123,7 @@ fn empty_hidden_source_is_kept_until_overview_drop_finishes() {
         moved.pos_in_scrolling_layout.unwrap().0 - 1,
         expected_column
     );
-    assert!(layout.collection_workspaces(source).count() == 0);
+    assert!(layout.stack_workspaces(source).count() == 0);
     assert_ne!(source_workspace, target_workspace);
     layout.verify_invariants();
 }
@@ -1137,21 +1150,21 @@ proptest! {
         let mut endpoints = Vec::new();
         for (index, output) in outputs.iter().enumerate() {
             layout.focus_output(output);
-            let source = layout.collection_for_output(output).unwrap();
+            let source = layout.stack_for_output(output).unwrap();
             let moved_window = 100 + index;
             add_window(&mut layout, moved_window);
-            let target = layout.create_collection(Some(format!("property-target-{index}")));
+            let target = layout.create_stack(Some(format!("property-target-{index}")));
             for seed in 0..4 {
                 add_window(&mut layout, 200 + index * 10 + seed);
             }
-            let target_workspace = layout.collection_active_workspace(target).unwrap();
+            let target_workspace = layout.stack_active_workspace(target).unwrap();
             layout.monitor_for_output_mut(output).unwrap().add_workspace_bottom();
             layout.move_to_workspace(Some(&(202 + index * 10)), 1, ActivateWindow::No);
             layout.move_to_workspace(Some(&(203 + index * 10)), 1, ActivateWindow::No);
             let second_workspace_id = layout.monitor_for_output(output).unwrap().workspaces[1].id();
-            layout.focus_collection(&WorkspaceReference::Id(source));
+            layout.focus_stack(&WorkspaceReference::Id(source));
             let stored_rows: Vec<_> = layout
-                .collection_workspaces(target)
+                .stack_workspaces(target)
                 .map(|workspace| workspace.id())
                 .collect();
             prop_assert!(stored_rows.contains(&target_workspace));
@@ -1178,13 +1191,13 @@ proptest! {
         let output = outputs[output_index].clone();
         let target_workspace = target_rows[row_choice];
         {
-            let collection = layout
-                .collections
+            let stack = layout
+                .stacks
                 .iter_mut()
-                .find(|collection| collection.id == target)
+                .find(|stack| stack.id == target)
                 .unwrap();
-            collection.active_workspace = Some(target_workspace);
-            collection
+            stack.active_workspace = Some(target_workspace);
+            stack
                 .workspaces
                 .iter_mut()
                 .find(|workspace| workspace.id() == target_workspace)
@@ -1195,9 +1208,9 @@ proptest! {
         let y_fraction = f64::from(y_raw) / 65_535.;
         let (start, hovered_screen, expected_column) = {
             let (_, source_geometry, _) = layout
-                .collection_window_preview(&output, &moved_window)
+                .stack_window_preview(&output, &moved_window)
                 .unwrap();
-            let previews = layout.collection_previews(&output);
+            let previews = layout.stack_previews(&output);
             let target_preview = previews
                 .iter()
                 .find(|preview| {
@@ -1238,17 +1251,17 @@ proptest! {
             output.clone(),
             hovered_screen,
         ));
-        prop_assert!(layout.collections.iter().any(|collection| collection.id == source));
+        prop_assert!(layout.stacks.iter().any(|stack| stack.id == source));
         layout.interactive_move_end(&moved_window);
         layout.clock.set_complete_instantly(false);
-        let actual_target = layout.collections.iter().find(|collection| {
-            collection.id == target
-                && collection
+        let actual_target = layout.stacks.iter().find(|stack| {
+            stack.id == target
+                && stack
                     .workspaces
                     .iter()
                     .any(|workspace| workspace.id() == target_workspace)
         });
-        prop_assert!(actual_target.is_some(), "hovered desk/workspace must receive the move");
+        prop_assert!(actual_target.is_some(), "hovered stack/workspace must receive the move");
         let actual_workspace = layout.find_workspace_by_id(target_workspace).unwrap().1;
         prop_assert!(actual_workspace.has_window(&moved_window), "hovered workspace must receive the move");
         let moved_layout = actual_workspace
@@ -1263,53 +1276,47 @@ proptest! {
 }
 
 #[test]
-fn keyboard_collection_switch_reuses_swipe_transition_and_is_interruptible() {
+fn keyboard_stack_switch_reuses_swipe_transition_and_is_interruptible() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     let first = shown(&layout, "output1");
-    let second = layout.create_collection(Some("second".into()));
-    let third = layout.create_collection(Some("third".into()));
-    layout.focus_collection(&WorkspaceReference::Id(first));
+    let second = layout.create_stack(Some("second".into()));
+    let third = layout.create_stack(Some("third".into()));
+    layout.focus_stack(&WorkspaceReference::Id(first));
 
-    layout.focus_collection_next();
+    layout.focus_stack_next();
     assert_eq!(shown(&layout, "output1"), second);
     layout.clock.set_unadjusted(Duration::from_millis(100));
-    let transition = layout.collection_switch.as_ref().unwrap();
+    let transition = layout.stack_switch.as_ref().unwrap();
     assert!(transition.offset() > 0.);
     let first_x = transition.offset() + transition.other_offset_delta;
     let second_x = transition.offset();
     assert!(first_x < 0.);
 
-    // The outgoing desk is still visible at its current position when the direction reverses.
-    layout.focus_collection_previous();
+    // The outgoing stack is still visible at its current position when the direction reverses.
+    layout.focus_stack_previous();
     assert_eq!(shown(&layout, "output1"), first);
-    let transition = layout.collection_switch.as_ref().unwrap();
+    let transition = layout.stack_switch.as_ref().unwrap();
     assert!((transition.offset() - first_x).abs() < 0.01);
     assert!(transition.offset() < 0.);
     assert!((transition.offset() + transition.other_offset_delta - second_x).abs() < 0.01);
 
-    // Further next presses are resolved from the pending target, so a third desk is not
-    // repeatedly replaced by the same second desk while this transition is in flight.
-    layout.focus_collection_next();
-    layout.focus_collection_next();
+    // Further next presses are resolved from the pending target, so a third stack is not
+    // repeatedly replaced by the same second stack while this transition is in flight.
+    layout.focus_stack_next();
+    layout.focus_stack_next();
     assert_eq!(shown(&layout, "output1"), second);
     assert_eq!(
-        layout
-            .collection_switch_pending
-            .as_ref()
-            .map(|(_, id, _)| *id),
+        layout.stack_switch_pending.as_ref().map(|(_, id, _)| *id),
         Some(third)
     );
-    layout.focus_collection_next();
+    layout.focus_stack_next();
     assert_eq!(
-        layout
-            .collection_switch_pending
-            .as_ref()
-            .map(|(_, id, _)| *id),
+        layout.stack_switch_pending.as_ref().map(|(_, id, _)| *id),
         Some(first)
     );
     layout.clock.set_unadjusted(Duration::from_secs(5));
-    layout.update_collection_switch_render_state();
+    layout.update_stack_switch_render_state();
     assert_eq!(shown(&layout, "output1"), first);
     assert_ne!(shown(&layout, "output1"), third);
 }
@@ -1320,33 +1327,33 @@ fn two_desk_next_and_previous_use_opposite_wrap_directions() {
     Op::AddOutput(1).apply(&mut layout);
     let output = layout.outputs().next().unwrap().clone();
     let first = shown(&layout, "output1");
-    let second = layout.create_collection(Some("second".into()));
-    layout.focus_collection(&WorkspaceReference::Id(first));
+    let second = layout.create_stack(Some("second".into()));
+    layout.focus_stack(&WorkspaceReference::Id(first));
     let width = layout.monitor_for_output(&output).unwrap().view_size().w;
 
-    layout.focus_collection_next();
+    layout.focus_stack_next();
     assert_eq!(shown(&layout, "output1"), second);
-    assert!(layout.collection_switch.as_ref().unwrap().offset() > 0.);
+    assert!(layout.stack_switch.as_ref().unwrap().offset() > 0.);
     layout.clock.set_unadjusted(Duration::from_secs(5));
-    layout.update_collection_switch_render_state();
+    layout.update_stack_switch_render_state();
 
-    layout.focus_collection_previous();
+    layout.focus_stack_previous();
     assert_eq!(shown(&layout, "output1"), first);
-    assert!(layout.collection_switch.as_ref().unwrap().offset() < 0.);
-    assert!((layout.collection_switch.as_ref().unwrap().offset().abs() - width).abs() < 0.01);
+    assert!(layout.stack_switch.as_ref().unwrap().offset() < 0.);
+    assert!((layout.stack_switch.as_ref().unwrap().offset().abs() - width).abs() < 0.01);
 }
 
 #[test]
-fn collection_switch_is_instant_when_animations_are_off() {
+fn stack_switch_is_instant_when_animations_are_off() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
     let first = shown(&layout, "output1");
-    let second = layout.create_collection(Some("second".into()));
-    layout.focus_collection(&WorkspaceReference::Id(first));
+    let second = layout.create_stack(Some("second".into()));
+    layout.focus_stack(&WorkspaceReference::Id(first));
     Rc::make_mut(&mut layout.options).animations.off = true;
-    layout.focus_collection_next();
+    layout.focus_stack_next();
     assert_eq!(shown(&layout, "output1"), second);
-    assert!(layout.collection_switch.is_none());
+    assert!(layout.stack_switch.is_none());
 }
 
 #[test]
@@ -1377,7 +1384,7 @@ fn operation_generator_does_not_duplicate_detached_window_ids() {
 #[test]
 fn naming_workspace_by_id_updates_its_owning_monitor_boundaries() {
     let mut options = Options::default();
-    options.layout.collections.names = vec!["collection2".into(), "collection3".into()];
+    options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     check_ops_on_layout(
         &mut layout,
@@ -1386,8 +1393,8 @@ fn naming_workspace_by_id_updates_its_owning_monitor_boundaries() {
             Op::AddWindow {
                 params: TestWindowParams::new(1),
             },
-            Op::CreateCollection(Some(9)),
-            Op::CreateCollection(Some(3)),
+            Op::CreateStack(Some(9)),
+            Op::CreateStack(Some(3)),
             Op::AddOutput(2),
             Op::RemoveOutput(1),
         ],
@@ -1415,38 +1422,44 @@ proptest! {
         ..ProptestConfig::default()
     })]
     #[test]
-    fn collection_operations_preserve_invariants(ops in prop::collection::vec(any::<Op>(), 0..100)) {
+    fn stack_operations_preserve_invariants(ops in prop::collection::vec(any::<Op>(), 0..100)) {
         let mut options = Options::default();
-        options.layout.collections.names = vec!["collection2".into(), "collection3".into()];
+        options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
         let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
-        // Start with a visible output, a hidden populated collection, and a persistent empty
-        // collection. Unplugging the first output detaches both collections while the second
+        // Start with a visible output, a hidden populated stack, and a persistent empty
+        // stack. Unplugging the first output detaches both stacks while the second
         // output remains active, so random operations start in the mixed state that exposed MRU.
         check_ops_on_layout(
             &mut layout,
             [
                 Op::AddOutput(1),
                 Op::AddWindow { params: TestWindowParams::new(1) },
-                Op::CreateCollection(Some(9)),
-                Op::CreateCollection(Some(3)),
+                Op::CreateStack(Some(9)),
+                Op::CreateStack(Some(3)),
                 Op::AddOutput(2),
+                Op::FocusOutput(2),
+                Op::AddWindow {
+                    params: TestWindowParams::new(20),
+                },
+                Op::FocusOutput(1),
                 Op::RemoveOutput(1),
+                Op::CloseWindow(20),
             ],
         );
         assert!(layout.active_output().is_some());
         let detached: Vec<_> = layout
-            .collections()
+            .stacks()
             .into_iter()
-            .filter(|collection| collection.output.is_none())
+            .filter(|stack| stack.output.is_none())
             .collect();
-        assert!(detached.iter().any(|collection| {
+        assert!(detached.iter().any(|stack| {
             layout
-                .collection_workspaces(collection.id)
+                .stack_workspaces(stack.id)
                 .any(|workspace| workspace.has_windows())
         }));
-        assert!(detached.iter().any(|collection| {
+        assert!(detached.iter().any(|stack| {
             layout
-                .collection_workspaces(collection.id)
+                .stack_workspaces(stack.id)
                 .any(|workspace| !workspace.has_windows())
         }));
         check_ops_on_layout(&mut layout, ops);
@@ -1454,15 +1467,15 @@ proptest! {
 }
 
 #[test]
-fn collection_rename_persists_empty_named_collection_and_rejects_duplicates() {
+fn stack_rename_persists_empty_named_stack_and_rejects_duplicates() {
     let mut options = Options::default();
-    options.layout.collections.enabled = true;
+    options.layout.stacks.enabled = true;
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     Op::AddOutput(1).apply(&mut layout);
-    let created = layout.create_collection(Some("  research  ".into()));
+    let created = layout.create_stack(Some("  research  ".into()));
     assert_eq!(
         layout
-            .collections()
+            .stacks()
             .iter()
             .find(|c| c.id == created)
             .unwrap()
@@ -1470,50 +1483,50 @@ fn collection_rename_persists_empty_named_collection_and_rejects_duplicates() {
             .as_deref(),
         Some("research")
     );
-    assert!(layout.set_collection_name(&WorkspaceReference::Id(created), Some("work".into())));
-    assert!(!layout.set_collection_name(&WorkspaceReference::Index(1), Some("work".into())));
-    assert!(layout.set_collection_name(&WorkspaceReference::Id(created), Some("  ".into())));
-    assert!(layout.collections().iter().any(|c| c.id == created));
+    assert!(layout.set_stack_name(&WorkspaceReference::Id(created), Some("work".into())));
+    assert!(!layout.set_stack_name(&WorkspaceReference::Index(1), Some("work".into())));
+    assert!(layout.set_stack_name(&WorkspaceReference::Id(created), Some("  ".into())));
+    assert!(layout.stacks().iter().any(|c| c.id == created));
     layout.verify_invariants();
 }
 
 #[test]
-fn renamed_config_collection_keeps_origin_and_runtime_name_without_duplicates() {
+fn renamed_config_stack_keeps_origin_and_runtime_name_without_duplicates() {
     let mut config = Config::default();
-    config.layout.collections.names = vec!["work".into()];
+    config.layout.stacks.names = vec!["work".into()];
     let mut layout = Layout::new(Clock::with_time(Duration::ZERO), &config);
     Op::AddOutput(1).apply(&mut layout);
     let configured = layout
-        .collections()
+        .stacks()
         .into_iter()
-        .find(|collection| collection.name.as_deref() == Some("work"))
+        .find(|stack| stack.name.as_deref() == Some("work"))
         .unwrap()
         .id;
 
-    assert!(layout.set_collection_name(
+    assert!(layout.set_stack_name(
         &WorkspaceReference::Name("work".into()),
         Some("research".into())
     ));
     layout.update_config(&config);
     assert_eq!(
         layout
-            .collections()
+            .stacks()
             .iter()
-            .filter(|collection| collection.name.as_deref() == Some("research"))
+            .filter(|stack| stack.name.as_deref() == Some("research"))
             .count(),
         1
     );
-    assert_eq!(layout.create_collection(Some("work".into())), configured);
+    assert_eq!(layout.create_stack(Some("work".into())), configured);
 
-    let another = layout.create_collection(Some("personal".into()));
-    assert!(!layout.set_collection_name(&WorkspaceReference::Id(another), Some("work".into())));
+    let another = layout.create_stack(Some("personal".into()));
+    assert!(!layout.set_stack_name(&WorkspaceReference::Id(another), Some("work".into())));
 
-    config.layout.collections.names.clear();
+    config.layout.stacks.names.clear();
     layout.update_config(&config);
     let renamed = layout
-        .collections
+        .stacks
         .iter()
-        .find(|collection| collection.id == configured)
+        .find(|stack| stack.id == configured)
         .unwrap();
     assert_eq!(renamed.name.as_deref(), Some("research"));
     assert!(renamed.persistent);
@@ -1524,17 +1537,17 @@ fn renamed_config_collection_keeps_origin_and_runtime_name_without_duplicates() 
 fn settle(layout: &mut Layout<TestWindow>, seconds: u64) {
     layout.clock.set_unadjusted(Duration::from_secs(seconds));
     layout.advance_animations();
-    layout.update_collection_switch_render_state();
+    layout.update_stack_switch_render_state();
     layout.verify_invariants();
 }
 
 /// The previews on `output`, the shown stack included, left to right by stack.
 fn columns_on(layout: &Layout<TestWindow>, output: &Output) -> Vec<(u64, f64, f64)> {
-    let shown = layout.collection_for_output(output).unwrap();
+    let shown = layout.stack_for_output(output).unwrap();
     let native = layout.monitor_for_output(output).unwrap();
     let geo = native.workspaces_render_geo().next().unwrap();
     let mut columns = vec![(shown, geo.loc.x, geo.size.w)];
-    for preview in layout.collection_previews(output) {
+    for preview in layout.stack_previews(output) {
         // One entry per drawing: its workspaces share a place, a copy has another one.
         let x = preview.geometry.loc.x;
         if !columns.iter().any(|c| c.0 == preview.id && c.1 == x) {
@@ -1553,9 +1566,9 @@ fn stacks_view_fits_every_stack_and_rotates_in_order() {
     let width = output_size(&output).w;
     let mut stacks = vec![shown(&layout, "output1")];
     for name in ["b", "c", "d", "e"] {
-        stacks.push(layout.create_collection(Some(name.into())));
+        stacks.push(layout.create_stack(Some(name.into())));
     }
-    layout.focus_collection(&WorkspaceReference::Id(stacks[2]));
+    layout.focus_stack(&WorkspaceReference::Id(stacks[2]));
 
     layout.toggle_stacks_view();
     settle(&mut layout, 5);
@@ -1569,9 +1582,9 @@ fn stacks_view_fits_every_stack_and_rotates_in_order() {
     assert!(columns[4].1 + columns[4].2 <= width, "{columns:?}");
 
     // One step to the right: everything slides one preview left, starting from where it was.
-    layout.focus_collection_next();
+    layout.focus_stack_next();
     layout.advance_animations();
-    layout.update_collection_switch_render_state();
+    layout.update_stack_switch_render_state();
     let start = columns_on(&layout, &output);
     let x = |columns: &[(u64, f64, f64)], id| columns.iter().find(|c| c.0 == id).unwrap().1;
     for id in &stacks[1..] {
@@ -1588,7 +1601,7 @@ fn stacks_view_fits_every_stack_and_rotates_in_order() {
     assert_eq!(shown(&layout, "output1"), stacks[2]);
     assert!(!layout.is_overview_open() && !layout.stacks_view_is_shown());
     layout.toggle_stacks_view();
-    layout.focus_collection_next();
+    layout.focus_stack_next();
     layout.toggle_stacks_view();
     settle(&mut layout, 20);
     assert_eq!(shown(&layout, "output1"), stacks[3]);
@@ -1603,13 +1616,13 @@ fn the_plain_overview_shows_one_stack_and_the_others_come_in_from_the_sides() {
     let width = output_size(&output).w;
     add_window(&mut layout, 1);
     for (name, window) in [("b", 2), ("c", 3)] {
-        layout.create_collection(Some(name.into()));
+        layout.create_stack(Some(name.into()));
         add_window(&mut layout, window);
     }
     layout.toggle_overview();
     settle(&mut layout, 5);
-    assert!(layout.collection_previews(&output).is_empty());
-    assert!(!layout.collection_overview_has_side_columns(&output));
+    assert!(layout.stack_previews(&output).is_empty());
+    assert!(!layout.stack_overview_has_side_columns(&output));
 
     // Nothing is on screen yet in the first frame of zooming out.
     layout.toggle_stacks_view();
@@ -1627,8 +1640,8 @@ fn the_plain_overview_shows_one_stack_and_the_others_come_in_from_the_sides() {
 fn the_plain_overview_keeps_its_zoom_and_can_zoom_out_to_the_stacks() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
-    layout.create_collection(Some("b".into()));
-    layout.create_collection(Some("c".into()));
+    layout.create_stack(Some("b".into()));
+    layout.create_stack(Some("c".into()));
     layout.toggle_overview();
     settle(&mut layout, 5);
     let normal = layout.options.overview.zoom;
@@ -1642,7 +1655,7 @@ fn the_plain_overview_keeps_its_zoom_and_can_zoom_out_to_the_stacks() {
     let three = layout.overview_zoom();
     assert!(three < normal);
     // A new stack makes room for itself.
-    layout.create_collection(Some("d".into()));
+    layout.create_stack(Some("d".into()));
     settle(&mut layout, 11);
     settle(&mut layout, 15);
     assert!(layout.overview_zoom() < three);
@@ -1660,31 +1673,31 @@ fn removing_a_stack_moves_its_windows_to_the_previous_one() {
     Op::AddOutput(1).apply(&mut layout);
     let first = shown(&layout, "output1");
     add_window(&mut layout, 1);
-    let second = layout.create_collection(Some("second".into()));
+    let second = layout.create_stack(Some("second".into()));
     add_window(&mut layout, 2);
     add_window(&mut layout, 3);
 
-    assert!(layout.remove_collection(None));
+    assert!(layout.remove_stack(None));
     layout.verify_invariants();
     assert_eq!(shown(&layout, "output1"), first);
-    assert!(!layout.collections().iter().any(|c| c.id == second));
+    assert!(!layout.stacks().iter().any(|c| c.id == second));
     let mut windows: Vec<_> = layout.windows().map(|(_, w)| *w.id()).collect();
     windows.sort_unstable();
     assert_eq!(windows, [1, 2, 3], "no window is lost");
     let holding = layout
-        .collection_workspaces(first)
+        .stack_workspaces(first)
         .filter(|ws| ws.has_windows())
         .count();
     assert_eq!(holding, 2, "workspaces are kept apart");
-    assert!(!layout.remove_collection(None), "the last stack stays");
+    assert!(!layout.remove_stack(None), "the last stack stays");
 
     // A hidden one is deleted without changing what is shown.
-    let third = layout.create_collection(Some("third".into()));
+    let third = layout.create_stack(Some("third".into()));
     add_window(&mut layout, 4);
-    layout.focus_collection(&WorkspaceReference::Id(first));
-    layout.create_collection(Some("fourth".into()));
+    layout.focus_stack(&WorkspaceReference::Id(first));
+    layout.create_stack(Some("fourth".into()));
     let current = shown(&layout, "output1");
-    assert!(layout.remove_collection(Some(&WorkspaceReference::Id(third))));
+    assert!(layout.remove_stack(Some(&WorkspaceReference::Id(third))));
     layout.verify_invariants();
     assert_eq!(shown(&layout, "output1"), current);
     assert_eq!(layout.windows().count(), 4);
@@ -1696,8 +1709,8 @@ fn rotating_two_stacks_never_makes_the_one_left_jump() {
     Op::AddOutput(1).apply(&mut layout);
     let output = layout.outputs().next().unwrap().clone();
     let first = shown(&layout, "output1");
-    layout.create_collection(Some("b".into()));
-    layout.focus_collection(&WorkspaceReference::Id(first));
+    layout.create_stack(Some("b".into()));
+    layout.focus_stack(&WorkspaceReference::Id(first));
     layout.toggle_stacks_view();
     settle(&mut layout, 5);
     let x = |layout: &Layout<TestWindow>| {
@@ -1708,11 +1721,11 @@ fn rotating_two_stacks_never_makes_the_one_left_jump() {
             .1
     };
     let mut last = x(&layout);
-    layout.focus_collection_next();
+    layout.focus_stack_next();
     for millis in (5_000..7_000).step_by(16) {
         layout.clock.set_unadjusted(Duration::from_millis(millis));
         layout.advance_animations();
-        layout.update_collection_switch_render_state();
+        layout.update_stack_switch_render_state();
         let now = x(&layout);
         assert!(now <= last + 1. && last - now < 200., "{last} to {now}");
         last = now;
@@ -1729,11 +1742,11 @@ fn turn_without_jumps(count: usize, next: bool, held: bool, every: u64, steps: u
     let output = layout.outputs().next().unwrap().clone();
     let width = output_size(&output).w;
     for idx in 1..count {
-        layout.create_collection(Some(format!("stack {idx}")));
+        layout.create_stack(Some(format!("stack {idx}")));
     }
     layout.toggle_stacks_view();
     settle(&mut layout, 5);
-    let order: Vec<_> = layout.collections.iter().map(|c| c.id).collect();
+    let order: Vec<_> = layout.stacks.iter().map(|c| c.id).collect();
     let start = order
         .iter()
         .position(|id| *id == shown(&layout, "output1"))
@@ -1754,14 +1767,14 @@ fn turn_without_jumps(count: usize, next: bool, held: bool, every: u64, steps: u
         if ms % every == 0 {
             layout.set_stacks_rotation_held(held);
             if next {
-                layout.focus_collection_next();
+                layout.focus_stack_next();
             } else {
-                layout.focus_collection_previous();
+                layout.focus_stack_previous();
             }
             layout.set_stacks_rotation_held(false);
         }
         layout.advance_animations();
-        layout.update_collection_switch_render_state();
+        layout.update_stack_switch_render_state();
         let now = drawn(&layout);
         // The stack opposite the shown one may appear when an even carousel starts to turn.
         if ms > 0 || count % 2 == 1 {

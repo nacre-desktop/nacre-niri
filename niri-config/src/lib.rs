@@ -664,55 +664,88 @@ mod tests {
     }
 
     #[test]
-    fn collections_default_enabled_and_decode_names() {
-        let config = do_parse("");
-        assert!(config.layout.collections.enabled);
-        assert!(config.layout.collections.names.is_empty());
-
-        let config = do_parse(
+    fn names_from_before_stacks_were_called_stacks_still_work() {
+        let old = do_parse(
             r#"
-            layout {
-                collections {
-                    on
-                    collection "work" {}
-                    collection "home" {}
-                }
+            layout { collections { off; restore-screens false; collection "work"; }; }
+            gestures { collection-switch { off; fingers 5; }; }
+            binds {
+                Mod+A { focus-collection-next; }
+                Mod+B { move-window-to-collection 2; }
+                Mod+C { toggle-collections-view; }
+                Mod+D { rotate-workspace-sets-previous; }
+                Mod+E { create-collection "x"; }
             }
             "#,
         );
-        assert!(config.layout.collections.enabled);
-        assert_eq!(config.layout.collections.names, ["work", "home"]);
-
-        let config = do_parse(
+        let new = do_parse(
             r#"
-            layout {
-                collections {
-                    off
-                    collection "work" {}
-                }
+            layout { stacks { off; restore-screens false; stack "work"; }; }
+            gestures { stack-switch { off; fingers 5; }; }
+            binds {
+                Mod+A { focus-stack-next; }
+                Mod+B { move-window-to-stack 2; }
+                Mod+C { toggle-stacks-view; }
+                Mod+D { rotate-stacks-previous; }
+                Mod+E { create-stack "x"; }
             }
             "#,
         );
-        assert!(!config.layout.collections.enabled);
-        assert_eq!(config.layout.collections.names, ["work"]);
-        let config = do_parse("layout { collections { on false; }; }");
-        assert!(!config.layout.collections.enabled);
+        assert!(!new.layout.stacks.enabled && !new.layout.stacks.restore_screens);
+        assert_eq!(new.binds.0.len(), 5);
+        assert_eq!(old, new);
     }
 
     #[test]
-    fn decodes_collection_rename_action() {
+    fn stacks_default_enabled_and_decode_names() {
+        let config = do_parse("");
+        assert!(config.layout.stacks.enabled);
+        assert!(config.layout.stacks.names.is_empty());
+
+        let config = do_parse(
+            r#"
+            layout {
+                stacks {
+                    on
+                    stack "work" {}
+                    stack "home" {}
+                }
+            }
+            "#,
+        );
+        assert!(config.layout.stacks.enabled);
+        assert_eq!(config.layout.stacks.names, ["work", "home"]);
+
+        let config = do_parse(
+            r#"
+            layout {
+                stacks {
+                    off
+                    stack "work" {}
+                }
+            }
+            "#,
+        );
+        assert!(!config.layout.stacks.enabled);
+        assert_eq!(config.layout.stacks.names, ["work"]);
+        let config = do_parse("layout { stacks { on false; }; }");
+        assert!(!config.layout.stacks.enabled);
+    }
+
+    #[test]
+    fn decodes_stack_rename_action() {
         let config = do_parse(
             r#"
             binds {
                 Mod+Shift+N {
-                    set-collection-name "work" "research";
+                    set-stack-name "work" "research";
                 }
             }
             "#,
         );
         assert_eq!(
             config.binds.0[0].action,
-            Action::SetCollectionName(
+            Action::SetStackName(
                 WorkspaceReference::Name("work".into()),
                 Some("research".into())
             )
@@ -720,41 +753,37 @@ mod tests {
     }
 
     #[test]
-    fn collection_switch_gesture_config_preserves_supported_counts_and_rejects_unsupported_at_runtime(
-    ) {
+    fn stack_switch_gesture_config_preserves_supported_counts_and_rejects_unsupported_at_runtime() {
         let config = do_parse(
             r#"
             gestures {
-                collection-switch {
+                stack-switch {
                     fingers 5
                 }
             }
             "#,
         );
-        assert!(config.gestures.collection_switch.on);
-        assert_eq!(config.gestures.collection_switch.fingers, 5);
-        assert!(config
-            .gestures
-            .collection_switch
-            .has_supported_finger_count());
+        assert!(config.gestures.stack_switch.on);
+        assert_eq!(config.gestures.stack_switch.fingers, 5);
+        assert!(config.gestures.stack_switch.has_supported_finger_count());
 
         let disabled = do_parse(
             r#"
             gestures {
-                collection-switch {
+                stack-switch {
                     off
                     fingers 4
                 }
             }
             "#,
         );
-        assert!(!disabled.gestures.collection_switch.on);
-        assert_eq!(disabled.gestures.collection_switch.fingers, 4);
+        assert!(!disabled.gestures.stack_switch.on);
+        assert_eq!(disabled.gestures.stack_switch.fingers, 4);
 
         let unsupported = do_parse(
             r#"
             gestures {
-                collection-switch {
+                stack-switch {
                     fingers 3
                 }
             }
@@ -762,7 +791,7 @@ mod tests {
         );
         assert!(!unsupported
             .gestures
-            .collection_switch
+            .stack_switch
             .has_supported_finger_count());
     }
 
@@ -955,28 +984,28 @@ mod tests {
     }
 
     #[test]
-    fn collection_actions_decode_with_optional_create_name() {
+    fn stack_actions_decode_with_optional_create_name() {
         let config = do_parse(
             r#"binds {
-                Mod+1 { create-collection; }
-                Mod+2 { create-collection "work"; }
-                Mod+3 { focus-collection 2; }
-                Mod+4 { focus-collection "work"; }
+                Mod+1 { create-stack; }
+                Mod+2 { create-stack "work"; }
+                Mod+3 { focus-stack 2; }
+                Mod+4 { focus-stack "work"; }
             }"#,
         );
         assert_eq!(config.binds.0.len(), 4);
-        assert_eq!(config.binds.0[0].action, Action::CreateCollection(None));
+        assert_eq!(config.binds.0[0].action, Action::CreateStack(None));
         assert_eq!(
             config.binds.0[1].action,
-            Action::CreateCollection(Some("work".into()))
+            Action::CreateStack(Some("work".into()))
         );
         assert_eq!(
             config.binds.0[2].action,
-            Action::FocusCollection(WorkspaceReference::Index(2))
+            Action::FocusStack(WorkspaceReference::Index(2))
         );
         assert_eq!(
             config.binds.0[3].action,
-            Action::FocusCollection(WorkspaceReference::Name("work".into()))
+            Action::FocusStack(WorkspaceReference::Name("work".into()))
         );
     }
 
@@ -1604,8 +1633,9 @@ mod tests {
                 },
             ],
             layout: Layout {
-                collections: Collections {
+                stacks: Stacks {
                     enabled: true,
+                    restore_screens: true,
                     names: [],
                 },
                 focus_ring: FocusRing {
@@ -1994,7 +2024,7 @@ mod tests {
                     delay_ms: 100,
                     max_speed: 1500.0,
                 },
-                collection_switch: CollectionSwitch {
+                stack_switch: StackSwitch {
                     on: true,
                     fingers: 4,
                 },

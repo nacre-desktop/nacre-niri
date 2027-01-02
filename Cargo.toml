@@ -11,7 +11,7 @@ description = "Nacre's niri compositor fork with native Nacre desktop features."
 authors = ["Ivan Molodetskikh <yalterz@gmail.com>"]
 license = "GPL-3.0-or-later"
 edition = "2021"
-repository = "https://github.com/nacre-desktop/nacre-niri"
+repository = "https://github.com/nacre-desktop/lamella"
 rust-version = "1.87"
 
 [workspace.dependencies]

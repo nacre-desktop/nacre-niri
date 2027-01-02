@@ -55,8 +55,8 @@ constant is fixed in `src/edge_triggers.rs` (`PUSH_DECAY_PX_PER_S`).
 
 ## Output adjacency over IPC
 
-Collection streams (`EventStreamWithCollections`,
-`NacreOverviewHoverStreamWithCollections`, `niri msg event-stream --collections`)
+Stack streams (`EventStreamWithStacks`,
+`NacreOverviewHoverStreamWithStacks`, `niri msg event-stream --stacks`)
 carry `OutputNeighboursChanged { neighbours }` in the snapshot and on every
 change (hotplug, removal, position, mode or scale change). Each entry is
 `{ output, edge, neighbour, start, end }`: the neighbour touching `edge` of

@@ -72,7 +72,7 @@ struct EventStreamSender {
     edge_triggers: bool,
     events: Sender<Event>,
     disconnect: Sender<()>,
-    include_collections: bool,
+    include_stacks: bool,
 }
 
 impl IpcServer {
@@ -131,7 +131,7 @@ impl IpcServer {
                         | Event::EdgeApproach { .. }
                         | Event::EdgeHover { .. }
                 ) && !stream.edge_triggers)
-                || !stream_event_allowed(&event, stream.include_collections)
+                || !stream_event_allowed(&event, stream.include_stacks)
             {
                 continue;
             }
@@ -177,11 +177,7 @@ impl IpcServer {
     }
 
     #[cfg(test)]
-    fn subscribe_test_events(
-        &self,
-        edge_triggers: bool,
-        include_collections: bool,
-    ) -> Receiver<Event> {
+    fn subscribe_test_events(&self, edge_triggers: bool, include_stacks: bool) -> Receiver<Event> {
         let (events, receiver) = async_channel::bounded(64);
         let (disconnect, _disconnect_receiver) = async_channel::bounded(1);
         self.event_streams.borrow_mut().push(EventStreamSender {
@@ -189,7 +185,7 @@ impl IpcServer {
             edge_triggers,
             events,
             disconnect,
-            include_collections,
+            include_stacks,
         });
         receiver
     }
@@ -205,7 +201,7 @@ impl IpcServer {
     }
 
     #[cfg(test)]
-    pub(crate) fn subscribe_collection_events(&self) -> Receiver<Event> {
+    pub(crate) fn subscribe_stack_events(&self) -> Receiver<Event> {
         self.subscribe_test_events(false, true)
     }
 
@@ -277,23 +273,23 @@ impl IpcServer {
 }
 
 // Stock niri-ipc clients (plain `EventStream`) fail on unknown variants, so Nacre-only
-// events go to the Nacre collection streams that Nacre's daemon always requests.
-fn stream_event_allowed(event: &Event, include_collections: bool) -> bool {
-    include_collections
+// events go to the Nacre stack streams that Nacre's daemon always requests.
+fn stream_event_allowed(event: &Event, include_stacks: bool) -> bool {
+    include_stacks
         || !matches!(
             event,
-            Event::CollectionsChanged { .. }
-                | Event::CollectionActivated { .. }
+            Event::StacksChanged { .. }
+                | Event::StackActivated { .. }
                 | Event::KeyboardLockStateChanged { .. }
                 | Event::OutputNeighboursChanged { .. }
         )
 }
 
-fn event_stream_snapshot(state: &EventStreamState, include_collections: bool) -> Vec<Event> {
+fn event_stream_snapshot(state: &EventStreamState, include_stacks: bool) -> Vec<Event> {
     state
         .replicate()
         .into_iter()
-        .filter(|event| stream_event_allowed(event, include_collections))
+        .filter(|event| stream_event_allowed(event, include_stacks))
         .collect()
 }
 
@@ -325,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn default_event_stream_snapshot_keeps_collection_events_out() {
+    fn default_event_stream_snapshot_keeps_stack_events_out() {
         let state = EventStreamState::default();
         let legacy = event_stream_snapshot(&state, false);
         let extension = event_stream_snapshot(&state, true);
@@ -334,10 +330,10 @@ mod tests {
             .any(|event| matches!(event, Event::WorkspacesChanged { .. })));
         assert!(!legacy
             .iter()
-            .any(|event| matches!(event, Event::CollectionsChanged { .. })));
+            .any(|event| matches!(event, Event::StacksChanged { .. })));
         assert!(extension
             .iter()
-            .any(|event| matches!(event, Event::CollectionsChanged { .. })));
+            .any(|event| matches!(event, Event::StacksChanged { .. })));
         assert!(!legacy
             .iter()
             .any(|event| matches!(event, Event::KeyboardLockStateChanged { .. })));
@@ -355,14 +351,14 @@ mod tests {
     }
 
     #[test]
-    fn collection_activations_are_opt_in_with_collection_snapshots() {
-        let event = Event::CollectionActivated { id: 41 };
+    fn stack_activations_are_opt_in_with_stack_snapshots() {
+        let event = Event::StackActivated { id: 41 };
         assert!(!super::stream_event_allowed(&event, false));
         assert!(super::stream_event_allowed(&event, true));
     }
 
     #[test]
-    fn broadcasts_gate_collection_events_per_client() {
+    fn broadcasts_gate_stack_events_per_client() {
         let (legacy_tx, legacy_rx) = async_channel::bounded(4);
         let (extension_tx, extension_rx) = async_channel::bounded(4);
         let (hover_tx, hover_rx) = async_channel::bounded(4);
@@ -379,36 +375,34 @@ mod tests {
                     edge_triggers: false,
                     events: legacy_tx,
                     disconnect: legacy_disconnect,
-                    include_collections: false,
+                    include_stacks: false,
                 },
                 super::EventStreamSender {
                     overview_hover: false,
                     edge_triggers: false,
                     events: extension_tx,
                     disconnect: extension_disconnect,
-                    include_collections: true,
+                    include_stacks: true,
                 },
                 super::EventStreamSender {
                     overview_hover: true,
                     edge_triggers: false,
                     events: hover_tx,
                     disconnect: hover_disconnect,
-                    include_collections: false,
+                    include_stacks: false,
                 },
                 super::EventStreamSender {
                     overview_hover: false,
                     edge_triggers: true,
                     events: edge_tx,
                     disconnect: edge_disconnect,
-                    include_collections: false,
+                    include_stacks: false,
                 },
             ])),
             event_stream_state: Rc::new(RefCell::new(EventStreamState::default())),
             overview_hover: Rc::new(Cell::new(None)),
         };
-        server.send_event(Event::CollectionsChanged {
-            collections: vec![],
-        });
+        server.send_event(Event::StacksChanged { stacks: vec![] });
         server.update_overview_hover(Some(7));
         server.send_event(Event::OverviewOpenedOrClosed { is_open: true });
         server.edge_approach(String::from("DP-1"), niri_ipc::Edge::Left, [0., 20.]);
@@ -423,7 +417,7 @@ mod tests {
         assert!(legacy_rx.try_recv().is_err());
         assert!(matches!(
             extension_rx.try_recv(),
-            Ok(Event::CollectionsChanged { .. })
+            Ok(Event::StacksChanged { .. })
         ));
         assert!(matches!(
             extension_rx.try_recv(),
@@ -477,11 +471,11 @@ mod tests {
     fn disabling_edge_stream_disconnects_only_opted_in_clients() {
         let (regular_tx, _regular_rx) = async_channel::bounded(4);
         let (hover_tx, _hover_rx) = async_channel::bounded(4);
-        let (collections_tx, _collections_rx) = async_channel::bounded(4);
+        let (stacks_tx, _stacks_rx) = async_channel::bounded(4);
         let (edge_tx, edge_rx) = async_channel::bounded(6);
         let (regular_disconnect, regular_disconnect_rx) = async_channel::bounded(1);
         let (hover_disconnect, hover_disconnect_rx) = async_channel::bounded(1);
-        let (collections_disconnect, collections_disconnect_rx) = async_channel::bounded(1);
+        let (stacks_disconnect, stacks_disconnect_rx) = async_channel::bounded(1);
         let (edge_disconnect, edge_disconnect_rx) = async_channel::bounded(1);
         let server = IpcServer {
             socket_path: None,
@@ -491,28 +485,28 @@ mod tests {
                     edge_triggers: false,
                     events: regular_tx,
                     disconnect: regular_disconnect,
-                    include_collections: false,
+                    include_stacks: false,
                 },
                 EventStreamSender {
                     overview_hover: true,
                     edge_triggers: false,
                     events: hover_tx,
                     disconnect: hover_disconnect,
-                    include_collections: false,
+                    include_stacks: false,
                 },
                 EventStreamSender {
                     overview_hover: false,
                     edge_triggers: false,
-                    events: collections_tx,
-                    disconnect: collections_disconnect,
-                    include_collections: true,
+                    events: stacks_tx,
+                    disconnect: stacks_disconnect,
+                    include_stacks: true,
                 },
                 EventStreamSender {
                     overview_hover: false,
                     edge_triggers: true,
                     events: edge_tx,
                     disconnect: edge_disconnect,
-                    include_collections: false,
+                    include_stacks: false,
                 },
             ])),
             event_stream_state: Rc::new(RefCell::new(EventStreamState::default())),
@@ -525,7 +519,7 @@ mod tests {
         assert!(edge_disconnect_rx.try_recv().is_ok());
         assert!(regular_disconnect_rx.try_recv().is_err());
         assert!(hover_disconnect_rx.try_recv().is_err());
-        assert!(collections_disconnect_rx.try_recv().is_err());
+        assert!(stacks_disconnect_rx.try_recv().is_err());
         assert!(edge_rx.try_recv().is_err());
         assert!(server.has_overview_hover_clients());
     }
@@ -604,22 +598,20 @@ async fn handle_client(ctx: ClientCtx, stream: Async<'static, UnixStream>) -> an
         let requested_error = matches!(request, Ok(Request::ReturnError));
         let requested_hover = matches!(
             request,
-            Ok(Request::NacreOverviewHoverStream)
-                | Ok(Request::NacreOverviewHoverStreamWithCollections)
+            Ok(Request::NacreOverviewHoverStream) | Ok(Request::NacreOverviewHoverStreamWithStacks)
         );
         let requested_edges = matches!(request, Ok(Request::NacreEdgeTriggerStream));
         let requested_event_stream = matches!(
             request,
             Ok(Request::EventStream
-                | Request::EventStreamWithCollections
+                | Request::EventStreamWithStacks
                 | Request::NacreOverviewHoverStream
-                | Request::NacreOverviewHoverStreamWithCollections
+                | Request::NacreOverviewHoverStreamWithStacks
                 | Request::NacreEdgeTriggerStream)
         );
-        let include_collections = matches!(
+        let include_stacks = matches!(
             request,
-            Ok(Request::EventStreamWithCollections)
-                | Ok(Request::NacreOverviewHoverStreamWithCollections)
+            Ok(Request::EventStreamWithStacks) | Ok(Request::NacreOverviewHoverStreamWithStacks)
         );
 
         let peek_output = match &request {
@@ -680,7 +672,7 @@ async fn handle_client(ctx: ClientCtx, stream: Async<'static, UnixStream>) -> an
             // Send the initial state.
             {
                 let state = ctx.event_stream_state.borrow();
-                for event in event_stream_snapshot(&state, include_collections) {
+                for event in event_stream_snapshot(&state, include_stacks) {
                     events_tx
                         .try_send(event)
                         .expect("initial event burst had more events than buffer size");
@@ -702,7 +694,7 @@ async fn handle_client(ctx: ClientCtx, stream: Async<'static, UnixStream>) -> an
                     edge_triggers: requested_edges,
                     events: events_tx,
                     disconnect: disconnect_tx,
-                    include_collections,
+                    include_stacks,
                 };
                 streams.push(sender);
             }
@@ -721,7 +713,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             ctx.event_loop.insert_idle(move |state| {
                 let config = state.niri.config.borrow();
                 let _ = tx.send_blocking(niri_ipc::NacreCapabilities {
-                    workspace_collections: config.layout.collections.enabled,
+                    workspace_stacks: config.layout.stacks.enabled,
                     proportional_x11_widths: config.nacre.proportional_x11_widths
                         && !config.xwayland_satellite.off
                         && state.niri.satellite.is_some(),
@@ -732,7 +724,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
                     edge_trigger_cues: crate::edge_triggers::cue_source_available(&config),
                     force_close: config.nacre.force_close,
                     monitor_workspace_actions: config.nacre.monitor_workspace_actions
-                        && config.layout.collections.enabled,
+                        && config.layout.stacks.enabled,
                     window_restore: config.nacre.window_restore && config.nacre.scratchpad,
                     launch_workspace: true,
                     cursor_shake: true,
@@ -787,9 +779,9 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             let workspaces = state.workspaces.workspaces.values().cloned().collect();
             Response::Workspaces(workspaces)
         }
-        Request::Collections => {
+        Request::Stacks => {
             let state = ctx.event_stream_state.borrow();
-            Response::Collections(state.collections.collections.clone())
+            Response::Stacks(state.stacks.stacks.clone())
         }
         Request::Windows => {
             let state = ctx.event_stream_state.borrow();
@@ -976,15 +968,15 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             let output = result.map_err(|_| String::from("error getting active output info"))?;
             Response::FocusedOutput(output)
         }
-        Request::EventStream | Request::EventStreamWithCollections => Response::Handled,
+        Request::EventStream | Request::EventStreamWithStacks => Response::Handled,
         request @ (Request::NacreOverviewHoverStream
-        | Request::NacreOverviewHoverStreamWithCollections) => {
+        | Request::NacreOverviewHoverStreamWithStacks) => {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {
                 let config = state.niri.config.borrow();
                 let enabled = config.nacre.overview_hover
-                    && (!matches!(request, Request::NacreOverviewHoverStreamWithCollections)
-                        || config.layout.collections.enabled);
+                    && (!matches!(request, Request::NacreOverviewHoverStreamWithStacks)
+                        || config.layout.stacks.enabled);
                 drop(config);
                 let id = if enabled
                     && state.niri.layout.is_overview_open()
@@ -1004,7 +996,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             });
             if !rx.recv().await.unwrap_or(false) {
                 return Err(String::from(
-                    "Nacre overview hover or collection events are disabled",
+                    "Nacre overview hover or stack events are disabled",
                 ));
             }
             Response::Handled
@@ -1231,43 +1223,44 @@ impl State {
 
     pub fn ipc_refresh_layout(&mut self) {
         self.ipc_refresh_workspaces();
-        self.ipc_refresh_collections();
+        self.ipc_refresh_stacks();
         self.ipc_refresh_windows();
         self.ipc_refresh_overview();
     }
 
-    fn ipc_refresh_collections(&mut self) {
+    fn ipc_refresh_stacks(&mut self) {
         let Some(server) = &self.niri.ipc_server else {
             return;
         };
-        let collections = self.niri.layout.collections();
+        let stacks = self.niri.layout.stacks();
         let mut state = server.event_stream_state.borrow_mut();
-        if state.collections.collections != collections {
+        if state.stacks.stacks != stacks {
             let old_by_output: std::collections::HashMap<_, _> = state
-                .collections
-                .collections
+                .stacks
+                .stacks
                 .iter()
-                .filter_map(|collection| {
-                    collection
+                .filter_map(|stack| {
+                    stack
                         .output
                         .as_ref()
-                        .map(|output| (output.clone(), collection.id))
+                        .map(|output| (output.clone(), stack.id))
                 })
                 .collect();
-            let activated: Vec<_> = collections
+            let activated: Vec<_> = stacks
                 .iter()
-                .filter(|collection| {
-                    collection.output.as_ref().is_some_and(|output| {
-                        old_by_output.get(output).copied() != Some(collection.id)
-                    })
+                .filter(|stack| {
+                    stack
+                        .output
+                        .as_ref()
+                        .is_some_and(|output| old_by_output.get(output).copied() != Some(stack.id))
                 })
-                .map(|collection| collection.id)
+                .map(|stack| stack.id)
                 .collect();
-            let event = Event::CollectionsChanged { collections };
-            state.collections.apply(event.clone());
+            let event = Event::StacksChanged { stacks };
+            state.stacks.apply(event.clone());
             server.send_event(event);
             for id in activated {
-                server.send_event(Event::CollectionActivated { id });
+                server.send_event(Event::StackActivated { id });
             }
         }
     }
@@ -1656,14 +1649,14 @@ mod nacre_hover_tests {
                 edge_triggers: false,
                 events: regular_tx,
                 disconnect: regular_disconnect,
-                include_collections: false,
+                include_stacks: false,
             },
             EventStreamSender {
                 overview_hover: true,
                 edge_triggers: false,
                 events: hover_tx,
                 disconnect: hover_disconnect,
-                include_collections: false,
+                include_stacks: false,
             },
         ]);
 

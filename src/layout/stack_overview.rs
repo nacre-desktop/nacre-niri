@@ -1,4 +1,4 @@
-//! Shared collection-column geometry for rendering, pointer selection, and drag targets.
+//! Shared stack-column geometry for rendering, pointer selection, and drag targets.
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -43,6 +43,8 @@ pub(super) struct Overview {
     prepared_revisions: RefCell<HashMap<WorkspaceId, u64>>,
     textures: RefCell<Vec<PreviewTexture>>,
     drop_hints: RefCell<HashMap<Output, InsertHintElement>>,
+    /// Where the buttons and names of the stacks view were drawn last.
+    hits: RefCell<HashMap<Output, HitAreas>>,
     active_prewarm_open: RefCell<bool>,
     active_prewarm: RefCell<HashMap<Output, ActivePrewarmState>>,
     #[cfg(test)]
@@ -79,7 +81,7 @@ struct ActivePrewarmState {
 
 #[derive(Debug, Clone, Copy)]
 struct PreviewGeometry {
-    collection: u64,
+    stack: u64,
     workspace: WorkspaceId,
     is_scratchpad: bool,
     geometry: Rectangle<f64, Logical>,
@@ -87,7 +89,7 @@ struct PreviewGeometry {
 }
 
 niri_render_elements! {
-    CollectionOverviewRenderElement<R> => {
+    StackOverviewRenderElement<R> => {
         Workspace = CropRenderElement<RelocateRenderElement<RescaleRenderElement<WorkspaceRenderElement<R>>>>,
         Background = CropRenderElement<RelocateRenderElement<RescaleRenderElement<SolidColorRenderElement>>>,
         Shadow = CropRenderElement<RelocateRenderElement<RescaleRenderElement<ShadowRenderElement>>>,
@@ -148,6 +150,78 @@ pub(super) struct StacksView {
     opposite_left: bool,
     /// Whether the switch being handled comes from a key that is held down.
     held: bool,
+    /// The stack being dragged by its name, and where the pointer is.
+    drag: Option<StackDrag>,
+    /// The name being typed.
+    rename: Option<StackRename>,
+}
+
+#[derive(Debug, Clone)]
+struct StackDrag {
+    stack: u64,
+    output: Output,
+    pos: Point<f64, Logical>,
+}
+
+#[derive(Debug, Clone)]
+struct StackRename {
+    stack: u64,
+    text: String,
+    /// The old name is still selected, so that typing replaces it.
+    selected: bool,
+}
+
+/// A button at the bottom of the stacks view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StacksControl {
+    Next,
+    New,
+    Rename,
+    Remove,
+    RotateScreens,
+    Open,
+    Back,
+}
+
+/// What is under the pointer in the stacks view, other than workspaces and windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StacksHit {
+    Control(StacksControl),
+    Name(u64),
+}
+
+impl StacksHit {
+    pub fn name(self) -> Option<u64> {
+        match self {
+            Self::Name(stack) => Some(stack),
+            Self::Control(_) => None,
+        }
+    }
+}
+
+/// A change to the name being typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackNameEdit {
+    Insert(char),
+    Backspace,
+    Commit,
+    Cancel,
+}
+
+type HitAreas = Vec<(StacksHit, Rectangle<f64, Logical>)>;
+
+/// How a name or a button is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PillStyle {
+    Plain,
+    /// The shown stack.
+    Active,
+    /// Where the dragged stack will go.
+    Target,
+    /// A name being typed.
+    Edit,
+    /// A name being typed that the next key replaces.
+    EditSelected,
 }
 
 impl StacksView {
@@ -156,9 +230,20 @@ impl StacksView {
     }
 }
 
-const HINT_ID: u64 = u64::MAX - 1;
-const STACKS_HINT: &str =
-    "← →  Rotate     ↑ ↓  Workspace     Enter  Open     N  New     Del  Remove     Esc  Back";
+const CONTROL_ID: u64 = u64::MAX - 1;
+const DRAG_ID: u64 = u64::MAX - 2;
+/// Longest name that can be typed here.
+const MAX_TYPED_NAME: usize = 40;
+
+const STACKS_CONTROLS: [(StacksControl, &str); 7] = [
+    (StacksControl::Next, "← →  Browse"),
+    (StacksControl::New, "N  New"),
+    (StacksControl::Rename, "R  Rename"),
+    (StacksControl::Remove, "Del  Delete"),
+    (StacksControl::RotateScreens, "S  Rotate screens"),
+    (StacksControl::Open, "Enter  Open"),
+    (StacksControl::Back, "Esc  Back"),
+];
 
 /// Space between two stacks in the overview.
 const COLUMN_GAP: f64 = 24.;
@@ -202,7 +287,7 @@ impl<W: LayoutElement> Layout<W> {
     fn stacks_zoom_target(&self) -> f64 {
         let normal = self.options.overview.zoom;
         let shown = self.monitors().count();
-        let count = (self.collections.len() + usize::from(self.scratchpad.has_windows()) + 1)
+        let count = (self.stacks.len() + usize::from(self.scratchpad.has_windows()) + 1)
             .saturating_sub(shown)
             .max(1);
         self.monitors()
@@ -219,7 +304,7 @@ impl<W: LayoutElement> Layout<W> {
     /// Open the overview zoomed out to all stacks, zoom an open overview out to them, or close this
     /// view.
     pub fn toggle_stacks_view(&mut self) {
-        if !self.options.layout.collections.enabled || self.stacks_view_is_open() {
+        if !self.options.layout.stacks.enabled || self.stacks_view_is_open() {
             self.toggle_overview();
             return;
         }
@@ -234,12 +319,14 @@ impl<W: LayoutElement> Layout<W> {
             zoom: self.animate_stacks_zoom(from, to),
             zoom_to: to,
             arrival: self.animate_stacks_zoom(if from_plain { 1. } else { 0. }, 0.),
-            origin: self.active_monitor_ref().and_then(|m| m.collection_id),
+            origin: self.active_monitor_ref().and_then(|m| m.stack_id),
             opposite_left: false,
             held: false,
+            drag: None,
+            rename: None,
         });
         if self.overview_open {
-            self.collection_overview.clear();
+            self.stack_overview.clear();
             self.set_monitors_overview_state();
         } else {
             self.toggle_overview();
@@ -252,7 +339,7 @@ impl<W: LayoutElement> Layout<W> {
             return;
         }
         if let Some(origin) = self.stacks_view.as_ref().and_then(|view| view.origin) {
-            self.focus_collection_animated(&niri_config::WorkspaceReference::Id(origin), None);
+            self.focus_stack_animated(&niri_config::WorkspaceReference::Id(origin), None);
         }
         self.toggle_overview();
     }
@@ -278,6 +365,143 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
+    /// The button or name drawn at `pos` of the stacks view.
+    pub fn stacks_hit(&self, output: &Output, pos: Point<f64, Logical>) -> Option<StacksHit> {
+        if !self.stacks_view_is_open() {
+            return None;
+        }
+        let hits = self.stack_overview.hits.borrow();
+        let (hit, _) = hits
+            .get(output)?
+            .iter()
+            .find(|(_, area)| area.contains(pos))?;
+        Some(*hit)
+    }
+
+    /// The stack that a dragged one would trade places with at `pos`.
+    fn stack_drop_target(
+        &self,
+        dragged: u64,
+        output: &Output,
+        pos: Point<f64, Logical>,
+    ) -> Option<u64> {
+        let column = self
+            .stack_columns(output)
+            .into_iter()
+            .find(|c| pos.x >= c.bounds.loc.x && pos.x < c.bounds.loc.x + c.bounds.size.w)
+            .map(|c| c.id);
+        // Anywhere else on another screen means the stack shown there.
+        column
+            .or_else(|| self.stack_for_output(output))
+            .filter(|id| *id != dragged && *id != SCRATCHPAD_COLUMN_ID)
+    }
+
+    /// Move the dragged stack to `pos`.
+    pub fn stack_drag_to(&mut self, stack: u64, output: Output, pos: Point<f64, Logical>) {
+        if !self.stacks_view_is_open() || !self.stacks.iter().any(|s| s.id == stack) {
+            return;
+        }
+        if let Some(view) = &mut self.stacks_view {
+            view.drag = Some(StackDrag { stack, output, pos });
+        }
+    }
+
+    pub fn stack_drag_cancel(&mut self) {
+        if let Some(view) = &mut self.stacks_view {
+            view.drag = None;
+        }
+    }
+
+    /// Let go of the dragged stack: it trades places with the one under it.
+    pub fn stack_drop(&mut self) -> bool {
+        let Some(drag) = self.stacks_view.as_mut().and_then(|view| view.drag.take()) else {
+            return false;
+        };
+        match self.stack_drop_target(drag.stack, &drag.output, drag.pos) {
+            Some(target) => self.trade_stacks(drag.stack, target),
+            None => false,
+        }
+    }
+
+    pub fn is_renaming_stack(&self) -> bool {
+        self.stacks_view_is_open()
+            && self
+                .stacks_view
+                .as_ref()
+                .is_some_and(|view| view.rename.is_some())
+    }
+
+    /// Start typing a name for a stack, by default the focused one.
+    pub fn start_stack_rename(&mut self, stack: Option<u64>) {
+        let stack = stack.or_else(|| self.active_monitor_ref().and_then(|m| m.stack_id));
+        let Some(stack) = self.stacks.iter().find(|s| Some(s.id) == stack) else {
+            return;
+        };
+        let rename = StackRename {
+            stack: stack.id,
+            text: stack.name.clone().unwrap_or_default(),
+            selected: stack.name.is_some(),
+        };
+        if self.stacks_view_is_open() {
+            if let Some(view) = &mut self.stacks_view {
+                view.rename = Some(rename);
+            }
+        }
+    }
+
+    pub fn cancel_stack_rename(&mut self) {
+        if let Some(view) = &mut self.stacks_view {
+            view.rename = None;
+        }
+    }
+
+    /// Change the name being typed. Returns whether a stack got a new name.
+    pub fn edit_stack_name(&mut self, edit: StackNameEdit) -> bool {
+        let Some(rename) = self
+            .stacks_view
+            .as_mut()
+            .and_then(|view| view.rename.as_mut())
+        else {
+            return false;
+        };
+        let selected = std::mem::replace(&mut rename.selected, false);
+        match edit {
+            StackNameEdit::Insert(c) => {
+                if selected {
+                    rename.text.clear();
+                }
+                if rename.text.chars().count() < MAX_TYPED_NAME {
+                    rename.text.push(c);
+                }
+                false
+            }
+            StackNameEdit::Backspace => {
+                if selected {
+                    rename.text.clear();
+                } else {
+                    rename.text.pop();
+                }
+                false
+            }
+            StackNameEdit::Cancel => {
+                self.cancel_stack_rename();
+                false
+            }
+            StackNameEdit::Commit => {
+                let (stack, name) = (rename.stack, rename.text.trim().to_owned());
+                let name = (!name.is_empty()).then_some(name);
+                let unchanged = self.stacks.iter().any(|s| s.id == stack && s.name == name);
+                // A name that another stack has is refused, and can then be changed further.
+                let reference = niri_config::WorkspaceReference::Id(stack);
+                let renamed = !unchanged && self.set_stack_name(&reference, name);
+                if unchanged || renamed {
+                    self.cancel_stack_rename();
+                }
+                renamed
+            }
+        }
+    }
+
     /// Mark the next switches as coming from a held key, which turns the carousel evenly.
     pub fn set_stacks_rotation_held(&mut self, held: bool) {
         if let Some(view) = &mut self.stacks_view {
@@ -298,7 +522,7 @@ impl<W: LayoutElement> Layout<W> {
         next: Option<bool>,
     ) -> Option<f64> {
         let columns = self.resting_columns(output);
-        let active = self.collection_for_output(output)?;
+        let active = self.stack_for_output(output)?;
         let center = |id| {
             columns
                 .iter()
@@ -342,13 +566,12 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn overview_prewarm_pending(&self, output: &Output) -> bool {
-        self.collection_overview.active_prewarm_pending(output)
+        self.stack_overview.active_prewarm_pending(output)
     }
 
     #[cfg(test)]
     pub(crate) fn active_overview_prewarm_candidate_count(&self, output: &Output) -> usize {
-        self.collection_overview
-            .active_prewarm_candidate_count(output)
+        self.stack_overview.active_prewarm_candidate_count(output)
     }
 
     /// Warm one already-prepared, offscreen adjacent workspace into a throwaway texture.
@@ -361,9 +584,9 @@ impl<W: LayoutElement> Layout<W> {
         }
         let scale = output.current_scale().fractional_scale();
         let context = ctx.renderer.as_gles_renderer().context_id();
-        self.collection_overview
+        self.stack_overview
             .observe_active_prewarm_identity(output, context, scale);
-        let Some(prewarm) = self.collection_overview.take_active_prewarm(output) else {
+        let Some(prewarm) = self.stack_overview.take_active_prewarm(output) else {
             return;
         };
         let Some(monitor) = self.monitor_for_output(output) else {
@@ -403,9 +626,9 @@ impl<W: LayoutElement> Layout<W> {
             .view_size()
             .to_physical_precise_ceil(preview_scale);
         #[cfg(test)]
-        self.collection_overview
+        self.stack_overview
             .active_warm_attempts
-            .set(self.collection_overview.active_warm_attempts.get() + 1);
+            .set(self.stack_overview.active_warm_attempts.get() + 1);
         // A failed prewarm needs no handling: the normal reveal path renders the workspace.
         #[cfg_attr(not(test), allow(unused_variables))]
         let result = render_to_texture(
@@ -418,9 +641,9 @@ impl<W: LayoutElement> Layout<W> {
         );
         #[cfg(test)]
         if result.is_ok() {
-            self.collection_overview
+            self.stack_overview
                 .active_warm_successes
-                .set(self.collection_overview.active_warm_successes.get() + 1);
+                .set(self.stack_overview.active_warm_successes.get() + 1);
         }
     }
 
@@ -474,9 +697,9 @@ impl<W: LayoutElement> Layout<W> {
         mut ctx: RenderCtx<R>,
         output: &Output,
         _focus_ring: bool,
-        push: &mut dyn FnMut(CollectionOverviewRenderElement<R>),
+        push: &mut dyn FnMut(StackOverviewRenderElement<R>),
     ) {
-        if self.collection_overview_is_open() {
+        if self.stack_overview_is_open() {
             return;
         }
         let Some(preview) = self.scratchpad_preview(output) else {
@@ -485,7 +708,7 @@ impl<W: LayoutElement> Layout<W> {
         let scale = output.current_scale().fractional_scale();
         let crop = Rectangle::from_size(output_size(output)).to_physical_precise_round(scale);
         let location = preview.geometry.loc.to_physical_precise_round(scale);
-        if let Some(label) = self.collection_overview.label(
+        if let Some(label) = self.stack_overview.label(
             ctx.renderer,
             SCRATCHPAD_COLUMN_ID,
             "Scratchpad",
@@ -499,7 +722,7 @@ impl<W: LayoutElement> Layout<W> {
         ) {
             push(label.into());
         }
-        if let Some(buffer) = self.collection_overview.texture(ctx.r(), output, &preview) {
+        if let Some(buffer) = self.stack_overview.texture(ctx.r(), output, &preview) {
             let elem = PrimaryGpuTextureRenderElement(TextureRenderElement::from_texture_buffer(
                 buffer,
                 (0., 0.),
@@ -511,14 +734,14 @@ impl<W: LayoutElement> Layout<W> {
             let elem = RescaleRenderElement::from_element(elem, (0, 0).into(), preview.zoom);
             let elem = RelocateRenderElement::from_element(elem, location, Relocate::Relative);
             if let Some(elem) = CropRenderElement::from_element(elem, scale, crop) {
-                push(CollectionOverviewRenderElement::CachedPreview(elem));
+                push(StackOverviewRenderElement::CachedPreview(elem));
             }
         } else {
             let mut render = |elem| {
                 let elem = RescaleRenderElement::from_element(elem, (0, 0).into(), preview.zoom);
                 let elem = RelocateRenderElement::from_element(elem, location, Relocate::Relative);
                 if let Some(elem) = CropRenderElement::from_element(elem, scale, crop) {
-                    push(CollectionOverviewRenderElement::Workspace(elem));
+                    push(StackOverviewRenderElement::Workspace(elem));
                 }
             };
             let xray_pos = XrayPos::new(preview.geometry.loc, preview.zoom);
@@ -534,7 +757,7 @@ impl<W: LayoutElement> Layout<W> {
             let background =
                 RelocateRenderElement::from_element(background, location, Relocate::Relative);
             if let Some(background) = CropRenderElement::from_element(background, scale, crop) {
-                push(CollectionOverviewRenderElement::Background(background));
+                push(StackOverviewRenderElement::Background(background));
             }
         }
         let alpha = self
@@ -546,29 +769,29 @@ impl<W: LayoutElement> Layout<W> {
             let elem = RescaleRenderElement::from_element(elem, (0, 0).into(), preview.zoom);
             let elem = RelocateRenderElement::from_element(elem, location, Relocate::Relative);
             if let Some(elem) = CropRenderElement::from_element(elem, scale, crop) {
-                push(CollectionOverviewRenderElement::Shadow(elem));
+                push(StackOverviewRenderElement::Shadow(elem));
             }
         });
     }
 
     #[cfg(test)]
-    pub(crate) fn collection_overview_cache_counts(&self) -> (u64, u64) {
+    pub(crate) fn stack_overview_cache_counts(&self) -> (u64, u64) {
         (
-            self.collection_overview.preparations.get(),
-            self.collection_overview.texture_builds.get(),
+            self.stack_overview.preparations.get(),
+            self.stack_overview.texture_builds.get(),
         )
     }
 
     #[cfg(test)]
     pub(crate) fn active_overview_prewarm_counts(&self) -> (u64, u64, u64) {
-        self.collection_overview.active_prewarm_counts()
+        self.stack_overview.active_prewarm_counts()
     }
 
-    pub fn collection_overview_is_enabled(&self) -> bool {
-        self.options.layout.collections.enabled
+    pub fn stack_overview_is_enabled(&self) -> bool {
+        self.options.layout.stacks.enabled
     }
 
-    pub fn show_workspace_collection(&mut self, reference: &niri_config::WorkspaceReference) {
+    pub fn show_workspace_stack(&mut self, reference: &niri_config::WorkspaceReference) {
         let workspace = match reference {
             niri_config::WorkspaceReference::Id(id) => {
                 self.find_workspace_by_id(WorkspaceId::specific(*id))
@@ -580,38 +803,38 @@ impl<W: LayoutElement> Layout<W> {
             return;
         };
         let workspace = workspace.id();
-        let collection = self
-            .collections
+        let stack = self
+            .stacks
             .iter()
             .find(|c| c.workspaces.iter().any(|ws| ws.id() == workspace))
             .map(|c| c.id);
-        if let Some(id) = collection {
-            self.focus_collection(&niri_config::WorkspaceReference::Id(id));
+        if let Some(id) = stack {
+            self.focus_stack(&niri_config::WorkspaceReference::Id(id));
         }
     }
 
-    pub fn collection_overview_is_open(&self) -> bool {
-        self.options.layout.collections.enabled && self.overview_open
+    pub fn stack_overview_is_open(&self) -> bool {
+        self.options.layout.stacks.enabled && self.overview_open
     }
 
-    pub fn collection_overview_has_side_columns(&self, output: &Output) -> bool {
-        self.collection_overview_is_open()
+    pub fn stack_overview_has_side_columns(&self, output: &Output) -> bool {
+        self.stack_overview_is_open()
             && self.stacks_view.is_some()
-            && self.collection_columns(output).len() > 1
+            && self.stack_columns(output).len() > 1
     }
 
     /// The columns without the movement of a switch or of the opening view.
     fn resting_columns(&self, output: &Output) -> Vec<ColumnGeometry> {
-        let Some(active) = self.collection_for_output(output) else {
+        let Some(active) = self.stack_for_output(output) else {
             return Vec::new();
         };
         let size = output_size(output);
         let zoom = self.overview_zoom();
         let scale = output.current_scale().fractional_scale();
         let ids = self
-            .collections
+            .stacks
             .iter()
-            .map(|collection| collection.id)
+            .map(|stack| stack.id)
             .chain(
                 self.scratchpad
                     .has_windows()
@@ -621,9 +844,7 @@ impl<W: LayoutElement> Layout<W> {
                 // The plain overview shows one stack; the others belong to the stacks view.
                 *id == active
                     || self.stacks_view.is_some()
-                        && !self
-                            .monitors()
-                            .any(|monitor| monitor.collection_id == Some(*id))
+                        && !self.monitors().any(|monitor| monitor.stack_id == Some(*id))
             })
             .map(|id| {
                 let source_width = if id == active {
@@ -631,7 +852,7 @@ impl<W: LayoutElement> Layout<W> {
                 } else if id == SCRATCHPAD_COLUMN_ID {
                     self.scratchpad.view_size().w
                 } else {
-                    self.collection_workspaces(id)
+                    self.stack_workspaces(id)
                         .next()
                         .map_or(size.w, |workspace| workspace.view_size().w)
                 };
@@ -645,20 +866,20 @@ impl<W: LayoutElement> Layout<W> {
         columns(ids, active, size, scale, self.stacks_view.is_some())
     }
 
-    fn collection_columns(&self, output: &Output) -> Vec<ColumnGeometry> {
+    fn stack_columns(&self, output: &Output) -> Vec<ColumnGeometry> {
         let mut columns = self.resting_columns(output);
-        let Some(active) = self.collection_for_output(output) else {
+        let Some(active) = self.stack_for_output(output) else {
             return columns;
         };
         let size = output_size(output);
         let scale = output.current_scale().fractional_scale();
         if let Some(view) = &self.stacks_view {
             let (offset, turning) = self.monitor_for_output(output).map_or((0., false), |m| {
-                (m.collection_switch_offset_x, m.collection_switch_active)
+                (m.stack_switch_offset_x, m.stack_switch_active)
             });
             // An even number has one stack opposite the shown one, at rest drawn on one side only.
             // Drawing it on both is worth it only for a turn that keeps going.
-            let held = self.collection_switch.as_ref().is_some_and(|t| t.held);
+            let held = self.stack_switch.as_ref().is_some_and(|t| t.held);
             let copies = if !turning {
                 None
             } else if columns.len() % 2 == 1 {
@@ -686,10 +907,16 @@ impl<W: LayoutElement> Layout<W> {
         columns
     }
 
-    pub(super) fn collection_previews(&self, output: &Output) -> Vec<Preview<'_, W>> {
+    #[cfg(test)]
+    pub(crate) fn stack_centers_for_test(&self, output: &Output) -> Vec<(u64, f64)> {
+        let columns = self.stack_columns(output);
+        columns.iter().map(|c| (c.id, c.center())).collect()
+    }
+
+    pub(super) fn stack_previews(&self, output: &Output) -> Vec<Preview<'_, W>> {
         let size = output_size(output);
-        let active = self.collection_for_output(output);
-        let columns = self.collection_columns(output);
+        let active = self.stack_for_output(output);
+        let columns = self.stack_columns(output);
         let mut key = vec![
             size.w.to_bits(),
             size.h.to_bits(),
@@ -712,13 +939,13 @@ impl<W: LayoutElement> Layout<W> {
             let workspaces: Vec<_> = if column.id == SCRATCHPAD_COLUMN_ID {
                 vec![&self.scratchpad]
             } else {
-                self.collection_workspaces(column.id).collect()
+                self.stack_workspaces(column.id).collect()
             };
             key.push(workspaces.len() as u64);
             key.push(if column.id == SCRATCHPAD_COLUMN_ID {
                 self.scratchpad.id().get()
             } else {
-                self.collection_active_workspace(column.id)
+                self.stack_active_workspace(column.id)
                     .map_or(0, WorkspaceId::get)
             });
             for workspace in workspaces {
@@ -730,7 +957,7 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
         let cached = self
-            .collection_overview
+            .stack_overview
             .preview_geometry
             .borrow()
             .get(&key)
@@ -746,12 +973,12 @@ impl<W: LayoutElement> Layout<W> {
                 let workspaces: Vec<_> = if column.id == SCRATCHPAD_COLUMN_ID {
                     vec![&self.scratchpad]
                 } else {
-                    self.collection_workspaces(column.id).collect()
+                    self.stack_workspaces(column.id).collect()
                 };
                 let active_ws = if column.id == SCRATCHPAD_COLUMN_ID {
                     Some(self.scratchpad.id())
                 } else {
-                    self.collection_active_workspace(column.id)
+                    self.stack_active_workspace(column.id)
                 };
                 let active_idx = workspaces
                     .iter()
@@ -800,7 +1027,7 @@ impl<W: LayoutElement> Layout<W> {
                 }
                 for (idx, workspace) in workspaces.into_iter().enumerate() {
                     geometries.push(PreviewGeometry {
-                        collection: column.id,
+                        stack: column.id,
                         workspace: workspace.id(),
                         is_scratchpad: column.id == SCRATCHPAD_COLUMN_ID,
                         geometry: Rectangle::new(
@@ -815,7 +1042,7 @@ impl<W: LayoutElement> Layout<W> {
                     });
                 }
             }
-            let mut cache = self.collection_overview.preview_geometry.borrow_mut();
+            let mut cache = self.stack_overview.preview_geometry.borrow_mut();
             if cache.len() > 64 {
                 cache.clear();
             }
@@ -827,12 +1054,12 @@ impl<W: LayoutElement> Layout<W> {
             let workspace = if geometry.is_scratchpad {
                 Some(&self.scratchpad)
             } else {
-                self.collection_workspaces(geometry.collection)
+                self.stack_workspaces(geometry.stack)
                     .find(|workspace| workspace.id() == geometry.workspace)
             };
             if let Some(workspace) = workspace {
                 previews.push(Preview {
-                    id: geometry.collection,
+                    id: geometry.stack,
                     workspace,
                     geometry: geometry.geometry,
                     zoom: geometry.zoom,
@@ -856,7 +1083,7 @@ impl<W: LayoutElement> Layout<W> {
             .map(|monitor| monitor.workspaces_render_geo().collect())
             .unwrap_or_default();
         let side = self
-            .collection_previews(output)
+            .stack_previews(output)
             .into_iter()
             .map(|preview| {
                 (
@@ -869,13 +1096,13 @@ impl<W: LayoutElement> Layout<W> {
         (native, side)
     }
 
-    pub(super) fn collection_workspace_under(
+    pub(super) fn stack_workspace_under(
         &self,
         output: &Output,
         pos: Point<f64, Logical>,
         extended: bool,
     ) -> Option<&Workspace<W>> {
-        let columns = self.collection_columns(output);
+        let columns = self.stack_columns(output);
         let active_column_contains = columns.len() <= 1
             || columns
                 .first()
@@ -890,22 +1117,22 @@ impl<W: LayoutElement> Layout<W> {
         }
         if (16. ..56.).contains(&pos.y) {
             if let Some(column) = self
-                .collection_columns(output)
+                .stack_columns(output)
                 .into_iter()
                 .find(|c| c.bounds.contains(pos))
             {
                 let active = if column.id == SCRATCHPAD_COLUMN_ID {
                     Some(self.scratchpad.id())
                 } else {
-                    self.collection_active_workspace(column.id)
+                    self.stack_active_workspace(column.id)
                 };
                 return self
-                    .collection_workspaces(column.id)
+                    .stack_workspaces(column.id)
                     .find(|ws| Some(ws.id()) == active)
                     .or_else(|| (column.id == SCRATCHPAD_COLUMN_ID).then_some(&self.scratchpad));
             }
         }
-        let previews = self.collection_previews(output);
+        let previews = self.stack_previews(output);
         previews
             .into_iter()
             .find(|p| {
@@ -919,13 +1146,13 @@ impl<W: LayoutElement> Layout<W> {
             .map(|p| p.workspace)
     }
 
-    pub(super) fn collection_window_under(
+    pub(super) fn stack_window_under(
         &self,
         output: &Output,
         pos: Point<f64, Logical>,
     ) -> Option<(&W, HitType)> {
         if let Some(preview) = self
-            .collection_previews(output)
+            .stack_previews(output)
             .into_iter()
             .find(|p| p.geometry.contains(pos))
         {
@@ -934,7 +1161,7 @@ impl<W: LayoutElement> Layout<W> {
                 .window_under((pos - preview.geometry.loc).downscale(preview.zoom))?;
             return Some((window, hit.to_activate()));
         }
-        let columns = self.collection_columns(output);
+        let columns = self.stack_columns(output);
         // Stock niri resolves the active workspace over the full output width. Keep that
         // behavior when there are no side columns. With side columns, reserve their horizontal
         // lanes so the active monitor's full-width workspace hit test cannot steal their input.
@@ -949,7 +1176,7 @@ impl<W: LayoutElement> Layout<W> {
             .and_then(|monitor| monitor.window_under(pos))
     }
 
-    pub(super) fn collection_window_preview(
+    pub(super) fn stack_window_preview(
         &self,
         output: &Output,
         window: &W::Id,
@@ -964,18 +1191,18 @@ impl<W: LayoutElement> Layout<W> {
         {
             return Some((workspace, geometry, zoom));
         }
-        self.collection_previews(output)
+        self.stack_previews(output)
             .into_iter()
             .find(|p| p.workspace.has_window(window))
             .map(|p| (p.workspace, p.geometry, p.zoom))
     }
 
-    pub(super) fn drop_in_collection(
+    pub(super) fn drop_in_stack(
         &mut self,
         mut moving: InteractiveMoveData<W>,
     ) -> Option<InteractiveMoveData<W>> {
         let pos = moving.pointer_pos_within_output;
-        let previews = self.collection_previews(&moving.output);
+        let previews = self.stack_previews(&moving.output);
         let Some(index) = preview_drop_target(&previews, pos) else {
             return Some(moving);
         };
@@ -995,11 +1222,11 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
         moving.tile.window().output_leave(&moving.output);
-        let shown = self.monitors().any(|m| m.collection_id == Some(id));
+        let shown = self.monitors().any(|m| m.stack_id == Some(id));
         if shown {
             let mon = self
                 .monitors_mut()
-                .find(|m| m.collection_id == Some(id))
+                .find(|m| m.stack_id == Some(id))
                 .unwrap();
             let idx = mon
                 .workspaces
@@ -1027,8 +1254,8 @@ impl<W: LayoutElement> Layout<W> {
                 ),
             }
         } else {
-            let collection = self.collections.iter_mut().find(|c| c.id == id).unwrap();
-            let ws = collection
+            let stack = self.stacks.iter_mut().find(|c| c.id == id).unwrap();
+            let ws = stack
                 .workspaces
                 .iter_mut()
                 .find(|ws| ws.id() == workspace_id)
@@ -1053,29 +1280,26 @@ impl<W: LayoutElement> Layout<W> {
             }
             ws.refresh(false, false);
         }
-        self.clean_up_collections();
+        self.clean_up_stacks();
         None
     }
 
-    /// Select a workspace by identity so a click in another collection cannot resolve against
+    /// Select a workspace by identity so a click in another stack cannot resolve against
     /// the current monitor's unrelated workspace index.
     pub fn select_overview_workspace(&mut self, output: &Output, workspace: WorkspaceId) {
         self.focus_output(output);
-        if self.collection_overview_is_open() {
-            let collection = self
-                .collections
+        if self.stack_overview_is_open() {
+            let stack = self
+                .stacks
                 .iter()
-                .find(|c| {
-                    self.collection_workspaces(c.id)
-                        .any(|ws| ws.id() == workspace)
-                })
+                .find(|c| self.stack_workspaces(c.id).any(|ws| ws.id() == workspace))
                 .map(|c| c.id);
-            if let Some(id) = collection {
+            if let Some(id) = stack {
                 let reference = niri_config::WorkspaceReference::Id(id);
                 if self.stacks_view_is_open() {
-                    self.focus_collection_animated(&reference, None);
+                    self.focus_stack_animated(&reference, None);
                 } else {
-                    self.focus_collection(&reference);
+                    self.focus_stack(&reference);
                 }
             }
         }
@@ -1087,18 +1311,18 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
-    pub fn render_collection_overview<R: NiriRenderer>(
+    pub fn render_stack_overview<R: NiriRenderer>(
         &self,
         mut ctx: RenderCtx<R>,
         output: &Output,
         _focus_ring: bool,
-        push: &mut dyn FnMut(CollectionOverviewRenderElement<R>),
+        push: &mut dyn FnMut(StackOverviewRenderElement<R>),
     ) {
         let scale = output.current_scale().fractional_scale();
         let crop = Rectangle::from_size(output_size(output)).to_physical_precise_round(scale);
-        let active = self.collection_for_output(output);
-        let columns = self.collection_columns(output);
-        let previews = self.collection_previews(output);
+        let active = self.stack_for_output(output);
+        let columns = self.stack_columns(output);
+        let previews = self.stack_previews(output);
         let stacks_view = self.stacks_view.is_some();
         let alpha = self
             .overview_progress
@@ -1122,56 +1346,110 @@ impl<W: LayoutElement> Layout<W> {
             let y = (top.unwrap_or(0.) - 32.).max(32.);
             Point::from((column.bounds.loc.x + column.bounds.size.w / 2., y))
         };
-        if stacks_view {
-            let size = output_size(output);
-            if let Some(hint) = self.collection_overview.pill(
+        let mut hits = Vec::new();
+        let (drag, rename) = self.stacks_view.as_ref().map_or((None, None), |view| {
+            (view.drag.as_ref(), view.rename.as_ref())
+        });
+        // The same while a stack is dragged over another screen, to show that both change.
+        let target = drag.and_then(|d| self.stack_drop_target(d.stack, &d.output, d.pos));
+        if let Some(drag) = drag.filter(|drag| drag.output == *output) {
+            // Drawn first, so above everything else.
+            if let Some(pill) = self.stack_overview.pill(
                 ctx.renderer,
-                HINT_ID,
-                STACKS_HINT,
+                DRAG_ID,
+                &self.stack_label(drag.stack),
                 scale,
-                (size.w / 2., size.h - 40.).into(),
-                size.w - 32.,
-                false,
-                alpha,
+                output_size(output).w - 32.,
+                PillStyle::Active,
             ) {
-                push(hint.into());
+                push(place_pill(pill, scale, drag.pos, alpha).0.into());
             }
         }
-        for (collection, column) in self.collections.iter().flat_map(|collection| {
+        if stacks_view {
+            let size = output_size(output);
+            let screens = self.monitors().count();
+            let mut buttons = Vec::new();
+            for (idx, (control, text)) in STACKS_CONTROLS.iter().enumerate() {
+                // Only with something to rotate.
+                if *control == StacksControl::RotateScreens && screens < 2 {
+                    continue;
+                }
+                let id = CONTROL_ID - 16 - idx as u64;
+                if let Some(pill) = self.stack_overview.pill(
+                    ctx.renderer,
+                    id,
+                    text,
+                    scale,
+                    size.w - 32.,
+                    PillStyle::Plain,
+                ) {
+                    buttons.push((*control, pill));
+                }
+            }
+            const GAP: f64 = 8.;
+            let width = |pill: &TextureBuffer<GlesTexture>| pill.logical_size().w;
+            let total = buttons
+                .iter()
+                .map(|(_, pill)| width(pill) + GAP)
+                .sum::<f64>()
+                - GAP;
+            let mut x = ((size.w - total) / 2.).max(16.);
+            for (control, pill) in buttons {
+                let center = Point::from((x + width(&pill) / 2., size.h - 40.));
+                x += width(&pill) + GAP;
+                let (elem, area) = place_pill(pill, scale, center, alpha);
+                hits.push((StacksHit::Control(control), area));
+                push(elem.into());
+            }
+        }
+        for (stack, column) in self.stacks.iter().flat_map(|stack| {
             columns
                 .iter()
-                .filter(|column| column.id == collection.id)
-                .map(move |column| (collection, column))
+                .filter(|column| column.id == stack.id)
+                .map(move |column| (stack, column))
         }) {
-            // Unnamed ones are numbered as in Nacre's stack menu.
-            let index = self.collections.iter().position(|c| c.id == collection.id);
-            let name = collection
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("Stack {}", index.unwrap_or(0) + 1));
             if stacks_view {
-                if let Some(label) = self.collection_overview.pill(
+                let rename = rename.filter(|rename| rename.stack == stack.id);
+                let (name, style) = match rename {
+                    Some(rename) if rename.selected => {
+                        (rename.text.clone(), PillStyle::EditSelected)
+                    }
+                    Some(rename) => (format!("{}|", rename.text), PillStyle::Edit),
+                    None if target == Some(stack.id) => {
+                        (self.stack_label(stack.id), PillStyle::Target)
+                    }
+                    None if active == Some(stack.id) => {
+                        (self.stack_label(stack.id), PillStyle::Active)
+                    }
+                    None => (self.stack_label(stack.id), PillStyle::Plain),
+                };
+                if let Some(pill) = self.stack_overview.pill(
                     ctx.renderer,
-                    collection.id,
+                    stack.id,
                     &name,
                     scale,
-                    name_center(column),
                     column.bounds.size.w,
-                    active == Some(collection.id),
-                    alpha,
+                    style,
                 ) {
-                    push(label.into());
+                    let (elem, area) = place_pill(pill, scale, name_center(column), alpha);
+                    hits.push((StacksHit::Name(stack.id), area));
+                    push(elem.into());
                 }
                 continue;
             }
-            let text = if active == Some(collection.id) {
+            let index = self.stacks.iter().position(|c| c.id == stack.id);
+            let name = stack
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("Stack {}", index.unwrap_or(0) + 1));
+            let text = if active == Some(stack.id) {
                 format!("● {name}")
             } else {
                 name
             };
-            if let Some(label) = self.collection_overview.label(
+            if let Some(label) = self.stack_overview.label(
                 ctx.renderer,
-                collection.id,
+                stack.id,
                 &text,
                 scale,
                 (column.bounds.loc.x, 24.).into(),
@@ -1185,18 +1463,18 @@ impl<W: LayoutElement> Layout<W> {
             .filter(|column| column.id == SCRATCHPAD_COLUMN_ID)
         {
             let label = if stacks_view {
-                self.collection_overview.pill(
-                    ctx.renderer,
-                    SCRATCHPAD_COLUMN_ID,
-                    "Scratchpad",
-                    scale,
-                    name_center(column),
-                    column.bounds.size.w,
-                    false,
-                    alpha,
-                )
+                self.stack_overview
+                    .pill(
+                        ctx.renderer,
+                        SCRATCHPAD_COLUMN_ID,
+                        "Scratchpad",
+                        scale,
+                        column.bounds.size.w,
+                        PillStyle::Plain,
+                    )
+                    .map(|pill| place_pill(pill, scale, name_center(column), alpha).0)
             } else {
-                self.collection_overview.label(
+                self.stack_overview.label(
                     ctx.renderer,
                     SCRATCHPAD_COLUMN_ID,
                     "Scratchpad",
@@ -1209,7 +1487,11 @@ impl<W: LayoutElement> Layout<W> {
                 push(label.into());
             }
         }
-        // The collection currently shown on this output uses the monitor's normal render path so
+        self.stack_overview
+            .hits
+            .borrow_mut()
+            .insert(output.clone(), hits);
+        // The stack currently shown on this output uses the monitor's normal render path so
         // its windows, workspace layers, shadows, hover behavior, and animation share one
         // transform. The previews are the side columns only.
         for preview in previews {
@@ -1223,7 +1505,7 @@ impl<W: LayoutElement> Layout<W> {
             }
             let location = preview.geometry.loc.to_physical_precise_round(scale);
             let xray_pos = XrayPos::new(preview.geometry.loc, preview.zoom);
-            if let Some(buffer) = self.collection_overview.texture(ctx.r(), output, &preview) {
+            if let Some(buffer) = self.stack_overview.texture(ctx.r(), output, &preview) {
                 let elem =
                     PrimaryGpuTextureRenderElement(TextureRenderElement::from_texture_buffer(
                         buffer,
@@ -1236,7 +1518,7 @@ impl<W: LayoutElement> Layout<W> {
                 let elem = RescaleRenderElement::from_element(elem, (0, 0).into(), preview.zoom);
                 let elem = RelocateRenderElement::from_element(elem, location, Relocate::Relative);
                 if let Some(elem) = CropRenderElement::from_element(elem, scale, crop) {
-                    push(CollectionOverviewRenderElement::CachedPreview(elem));
+                    push(StackOverviewRenderElement::CachedPreview(elem));
                 }
             } else {
                 // Allocation/render failure preserves a correct native rendering path.
@@ -1246,7 +1528,7 @@ impl<W: LayoutElement> Layout<W> {
                     let elem =
                         RelocateRenderElement::from_element(elem, location, Relocate::Relative);
                     if let Some(elem) = CropRenderElement::from_element(elem, scale, crop) {
-                        push(CollectionOverviewRenderElement::Workspace(elem));
+                        push(StackOverviewRenderElement::Workspace(elem));
                     }
                 };
                 preview
@@ -1261,7 +1543,7 @@ impl<W: LayoutElement> Layout<W> {
                 let background =
                     RelocateRenderElement::from_element(background, location, Relocate::Relative);
                 if let Some(background) = CropRenderElement::from_element(background, scale, crop) {
-                    push(CollectionOverviewRenderElement::Background(background));
+                    push(StackOverviewRenderElement::Background(background));
                 }
             }
             let alpha =
@@ -1273,18 +1555,29 @@ impl<W: LayoutElement> Layout<W> {
                 let elem = RescaleRenderElement::from_element(elem, (0, 0).into(), preview.zoom);
                 let elem = RelocateRenderElement::from_element(elem, location, Relocate::Relative);
                 if let Some(elem) = CropRenderElement::from_element(elem, scale, crop) {
-                    push(CollectionOverviewRenderElement::Shadow(elem));
+                    push(StackOverviewRenderElement::Shadow(elem));
                 }
             });
         }
-        self.render_collection_drop_hint(ctx.renderer, output, push);
+        self.render_stack_drop_hint(ctx.renderer, output, push);
     }
 
-    fn render_collection_drop_hint<R: NiriRenderer>(
+    /// Number and name, as the number keys and Nacre's stack menu use them.
+    fn stack_label(&self, id: u64) -> String {
+        let Some(index) = self.stacks.iter().position(|stack| stack.id == id) else {
+            return String::new();
+        };
+        match &self.stacks[index].name {
+            Some(name) => format!("{}  {name}", index + 1),
+            None => format!("Stack {}", index + 1),
+        }
+    }
+
+    fn render_stack_drop_hint<R: NiriRenderer>(
         &self,
         renderer: &mut R,
         output: &Output,
-        push: &mut dyn FnMut(CollectionOverviewRenderElement<R>),
+        push: &mut dyn FnMut(StackOverviewRenderElement<R>),
     ) {
         let Some(InteractiveMoveState::Moving(moving)) = &self.interactive_move else {
             return;
@@ -1293,7 +1586,7 @@ impl<W: LayoutElement> Layout<W> {
             return;
         }
         let pos = moving.pointer_pos_within_output;
-        let previews = self.collection_previews(output);
+        let previews = self.stack_previews(output);
         let Some(index) = preview_drop_target(&previews, pos) else {
             return;
         };
@@ -1330,7 +1623,7 @@ impl<W: LayoutElement> Layout<W> {
             bottom_right: source_radius.bottom_right * preview.zoom as f32,
             bottom_left: source_radius.bottom_left * preview.zoom as f32,
         };
-        let mut hint_cache = self.collection_overview.drop_hints.borrow_mut();
+        let mut hint_cache = self.stack_overview.drop_hints.borrow_mut();
         let hint = hint_cache
             .entry(output.clone())
             .or_insert_with(|| InsertHintElement::new(self.options.layout.insert_hint));
@@ -1344,10 +1637,33 @@ impl<W: LayoutElement> Layout<W> {
             if let Some(elem) =
                 crop.and_then(|crop| CropRenderElement::from_element(elem, scale, crop))
             {
-                push(CollectionOverviewRenderElement::InsertHint(elem));
+                push(StackOverviewRenderElement::InsertHint(elem));
             }
         });
     }
+}
+
+/// Draw a pill around `center`, and tell which area it covers.
+fn place_pill(
+    pill: TextureBuffer<GlesTexture>,
+    scale: f64,
+    center: Point<f64, Logical>,
+    alpha: f32,
+) -> (PrimaryGpuTextureRenderElement, Rectangle<f64, Logical>) {
+    let size = pill.logical_size();
+    let location = Point::from((
+        round_logical_in_physical(scale, center.x - size.w / 2.),
+        round_logical_in_physical(scale, center.y - size.h / 2.),
+    ));
+    let elem = PrimaryGpuTextureRenderElement(TextureRenderElement::from_texture_buffer(
+        pill,
+        location,
+        alpha,
+        None,
+        None,
+        Kind::Unspecified,
+    ));
+    (elem, Rectangle::new(location, size))
 }
 
 fn preview_drop_target<W: LayoutElement>(
@@ -1382,12 +1698,8 @@ fn preview_drop_target_geometry(
 }
 
 impl<W: LayoutElement> Layout<W> {
-    pub(super) fn has_collection_drop_target(
-        &self,
-        output: &Output,
-        pos: Point<f64, Logical>,
-    ) -> bool {
-        let previews = self.collection_previews(output);
+    pub(super) fn has_stack_drop_target(&self, output: &Output, pos: Point<f64, Logical>) -> bool {
+        let previews = self.stack_previews(output);
         preview_drop_target(&previews, pos).is_some()
     }
 }
@@ -1668,15 +1980,17 @@ impl Overview {
         id: u64,
         text: &str,
         scale: f64,
-        center: Point<f64, Logical>,
         max_width: f64,
-        active: bool,
-        alpha: f32,
-    ) -> Option<PrimaryGpuTextureRenderElement> {
+        style: PillStyle,
+    ) -> Option<TextureBuffer<GlesTexture>> {
         const PADDING: f64 = 14.;
         const HEIGHT: f64 = 32.;
         let max_text = (((max_width - 2. * PADDING) * scale).floor() as i32).max(1);
-        let key = (id, format!("{text}\0{max_text}\0{active}"), scale.to_bits());
+        let key = (
+            id,
+            format!("{text}\0{max_text}\0{style:?}"),
+            scale.to_bits(),
+        );
         let mut labels = self.labels.borrow_mut();
         if labels.len() > 128 {
             labels.clear();
@@ -1684,7 +1998,7 @@ impl Overview {
         if !labels.contains_key(&key) {
             let mut font = pango::FontDescription::from_string("sans 15");
             font.set_absolute_size(15. * scale * pango::SCALE as f64);
-            if active {
+            if style != PillStyle::Plain {
                 font.set_weight(pango::Weight::Bold);
             }
             let prepare = |cr: &cairo::Context| {
@@ -1710,16 +2024,27 @@ impl Overview {
             cr.arc(width - radius, radius, radius, -quarter, quarter);
             cr.arc(radius, radius, radius, quarter, 3. * quarter);
             cr.close_path();
-            if active {
-                cr.set_source_rgba(1., 1., 1., 0.92);
-            } else {
-                cr.set_source_rgba(0., 0., 0., 0.55);
+            match style {
+                PillStyle::Plain => cr.set_source_rgba(0., 0., 0., 0.55),
+                PillStyle::Target => cr.set_source_rgba(0.56, 0.9, 0.84, 0.96),
+                _ => cr.set_source_rgba(1., 1., 1., 0.92),
             }
             cr.fill().ok()?;
-            if active {
-                cr.set_source_rgba(0.08, 0.08, 0.1, 1.);
-            } else {
+            if style == PillStyle::EditSelected {
+                let inset = (5. * scale).round();
+                cr.rectangle(
+                    (PADDING * scale).ceil() - 2.,
+                    inset,
+                    f64::from(text_w) + 4.,
+                    height - 2. * inset,
+                );
+                cr.set_source_rgba(0.56, 0.9, 0.84, 1.);
+                cr.fill().ok()?;
+            }
+            if style == PillStyle::Plain {
                 cr.set_source_rgba(1., 1., 1., 0.92);
+            } else {
+                cr.set_source_rgba(0.08, 0.08, 0.1, 1.);
             }
             cr.move_to(
                 (PADDING * scale).ceil(),
@@ -1742,35 +2067,20 @@ impl Overview {
             .ok()?;
             labels.insert(key.clone(), buffer);
         }
-        let buffer = labels[&key].clone();
-        let size = buffer.logical_size();
-        let location = Point::from((
-            round_logical_in_physical(scale, center.x - size.w / 2.),
-            round_logical_in_physical(scale, center.y - size.h / 2.),
-        ));
-        Some(PrimaryGpuTextureRenderElement(
-            TextureRenderElement::from_texture_buffer(
-                buffer,
-                location,
-                alpha,
-                None,
-                None,
-                Kind::Unspecified,
-            ),
-        ))
+        Some(labels[&key].clone())
     }
 
     fn label<R: NiriRenderer>(
         &self,
         renderer: &mut R,
-        collection_id: u64,
+        stack_id: u64,
         text: &str,
         scale: f64,
         location: Point<f64, Logical>,
         width: f64,
     ) -> Option<PrimaryGpuTextureRenderElement> {
         let width = (width * scale).ceil().max(1.) as i32;
-        let key = (collection_id, format!("{text}\0{width}"), scale.to_bits());
+        let key = (stack_id, format!("{text}\0{width}"), scale.to_bits());
         let mut labels = self.labels.borrow_mut();
         // Config reloads and output scale changes should not grow the cache without bound.
         if labels.len() > 128 {
@@ -1893,9 +2203,9 @@ fn wrap_columns(
     columns.extend(others);
 }
 
-/// Keep every collection at the native monitor workspace width, centered on the active
-/// collection and alternating other collections to either side. A `carousel` keeps the list's order
-/// around the active one instead: the next collections to its right, the previous ones to its left.
+/// Keep every stack at the native monitor workspace width, centered on the active
+/// stack and alternating other stacks to either side. A `carousel` keeps the list's order
+/// around the active one instead: the next stacks to its right, the previous ones to its left.
 pub(super) fn columns(
     ids: impl IntoIterator<Item = (u64, f64)>,
     active: u64,
@@ -1921,7 +2231,7 @@ pub(super) fn columns(
     let active_left = round_logical_in_physical(scale, (size.w - active_width) / 2.);
     let last_right = ids.len() / 2;
     if carousel {
-        // After rotation the tail holds the previous collections, the nearest one last.
+        // After rotation the tail holds the previous stacks, the nearest one last.
         ids[last_right + 1..].reverse();
     }
     let gap = if ids.len() > 1 { COLUMN_GAP } else { 0. };

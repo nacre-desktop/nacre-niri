@@ -48,11 +48,12 @@ use self::pick_color_grab::PickColorGrab;
 use self::pick_window_grab::PickWindowGrab;
 use self::resize_grab::ResizeGrab;
 use self::spatial_movement_grab::SpatialMovementGrab;
+use self::stack_drag_grab::StackDragGrab;
 #[cfg(feature = "dbus")]
 use crate::dbus::freedesktop_a11y::KbMonBlock;
-use crate::layout::collections::STACKS_HOLD_STEP;
 use crate::layout::scrolling::ScrollDirection;
-use crate::layout::{ActivateWindow, LayoutElement as _};
+use crate::layout::stacks::STACKS_HOLD_STEP;
+use crate::layout::{ActivateWindow, LayoutElement as _, StackNameEdit, StacksControl, StacksHit};
 use crate::niri::{CastTarget, PointerVisibility, State};
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
@@ -67,6 +68,7 @@ pub mod resize_grab;
 pub mod scroll_swipe_gesture;
 pub mod scroll_tracker;
 pub mod spatial_movement_grab;
+pub mod stack_drag_grab;
 pub mod swipe_tracker;
 pub mod touch_overview_grab;
 pub mod touch_resize_grab;
@@ -74,22 +76,22 @@ pub mod touch_resize_grab;
 use backend_ext::{NiriInputBackend as InputBackend, NiriInputDevice as _};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CollectionSwipeAxis {
+enum StackSwipeAxis {
     Horizontal,
     Vertical,
 }
 
-fn classify_collection_swipe(x: f64, y: f64) -> Option<CollectionSwipeAxis> {
+fn classify_stack_swipe(x: f64, y: f64) -> Option<StackSwipeAxis> {
     if x * x + y * y < 16. * 16. {
         None
     } else if x.abs() > y.abs() {
-        Some(CollectionSwipeAxis::Horizontal)
+        Some(StackSwipeAxis::Horizontal)
     } else {
-        Some(CollectionSwipeAxis::Vertical)
+        Some(StackSwipeAxis::Vertical)
     }
 }
 
-fn collection_swipe_pan_delta(raw_delta_x: f64, natural_scroll: bool) -> f64 {
+fn stack_swipe_pan_delta(raw_delta_x: f64, natural_scroll: bool) -> f64 {
     if natural_scroll {
         raw_delta_x
     } else {
@@ -97,18 +99,18 @@ fn collection_swipe_pan_delta(raw_delta_x: f64, natural_scroll: bool) -> f64 {
     }
 }
 
-fn should_recognize_collection_swipe(
+fn should_recognize_stack_swipe(
     fingers: u32,
     configured_fingers: u8,
     enabled: bool,
     supported_count: bool,
-    collections_available: bool,
+    stacks_available: bool,
     overview_open: bool,
 ) -> bool {
     enabled
         && supported_count
         && fingers == u32::from(configured_fingers)
-        && collections_available
+        && stacks_available
         && !overview_open
 }
 
@@ -547,6 +549,32 @@ impl State {
                     }
                 }
 
+                // Typing a name for a stack. Shortcuts with other modifiers keep working.
+                if pressed
+                    && !(mods.ctrl || mods.alt || mods.logo)
+                    && !modified.is_modifier_key()
+                    && this.niri.layout.is_renaming_stack()
+                    && this.niri.keyboard_focus.is_overview()
+                {
+                    let edit = match modified {
+                        Keysym::Escape => Some(StackNameEdit::Cancel),
+                        Keysym::Return | Keysym::KP_Enter => Some(StackNameEdit::Commit),
+                        Keysym::BackSpace => Some(StackNameEdit::Backspace),
+                        _ => modified
+                            .key_char()
+                            .filter(|c| !c.is_control())
+                            .map(StackNameEdit::Insert),
+                    };
+                    if let Some(edit) = edit {
+                        if this.niri.layout.edit_stack_name(edit) {
+                            this.ipc_refresh_layout();
+                        }
+                        this.niri.queue_redraw_all();
+                    }
+                    this.niri.suppressed_keys.insert(key_code);
+                    return FilterResult::Intercept(None);
+                }
+
                 if let Some(Keysym::space) = raw {
                     this.niri.screenshot_ui.set_space_down(pressed);
                 }
@@ -603,6 +631,57 @@ impl State {
         self.start_key_repeat(bind);
     }
 
+    /// Handle a press on a button or a name of the view of all stacks. A name is returned for the
+    /// caller to follow up, as it can also be dragged.
+    fn stacks_view_press(&mut self, location: Point<f64, Logical>) -> Option<StacksHit> {
+        let (output, pos) = self.niri.output_under(location)?;
+        let output = output.clone();
+        let hit = self.niri.layout.stacks_hit(&output, pos);
+        if self.niri.layout.is_renaming_stack() {
+            // A press anywhere else keeps what was typed.
+            if self.niri.layout.edit_stack_name(StackNameEdit::Commit) {
+                self.ipc_refresh_layout();
+            }
+            self.niri.layout.cancel_stack_rename();
+            self.niri.queue_redraw_all();
+        }
+        if let Some(StacksHit::Control(control)) = hit {
+            self.niri.layout.focus_output(&output);
+            self.do_action(
+                match control {
+                    StacksControl::Next => Action::FocusStackNext,
+                    StacksControl::New => Action::CreateStack(None),
+                    StacksControl::Rename => Action::StartStackRename,
+                    StacksControl::Remove => Action::RemoveStack(None),
+                    StacksControl::RotateScreens => Action::RotateStacksNext,
+                    StacksControl::Open => Action::ToggleOverview,
+                    StacksControl::Back => Action::CancelStacksView,
+                },
+                false,
+            );
+        }
+        hit
+    }
+
+    /// Start turning the view of all stacks with the fingers. Unless `anywhere`, not over the shown
+    /// stack, where the fingers slide its windows.
+    fn begin_stacks_turn(&mut self, anywhere: bool) -> bool {
+        if !self.niri.layout.stacks_view_is_open() {
+            return false;
+        }
+        let on_shown_stack = self
+            .niri
+            .workspace_under_cursor(true)
+            .is_some_and(|(output, ws)| ws.current_output() == Some(&output));
+        if on_shown_stack && !anywhere {
+            return false;
+        }
+        let Some(output) = self.niri.output_under_cursor() else {
+            return false;
+        };
+        self.niri.layout.stacks_turn_gesture_begin(&output)
+    }
+
     fn start_key_repeat(&mut self, bind: Bind) {
         if !bind.repeat {
             return;
@@ -633,7 +712,7 @@ impl State {
                 let turns_stacks = state.niri.layout.stacks_view_is_open()
                     && matches!(
                         bind.action,
-                        Action::FocusCollectionNext | Action::FocusCollectionPrevious
+                        Action::FocusStackNext | Action::FocusStackPrevious
                     );
                 state.niri.layout.set_stacks_rotation_held(turns_stacks);
                 state.handle_bind(bind.clone());
@@ -911,15 +990,15 @@ impl State {
                     self.niri.queue_redraw_all();
                 }
             }
-            Action::RotateWorkspaceSetsNext | Action::RotateWorkspaceSetsPrevious => {
+            Action::RotateStacksNext | Action::RotateStacksPrevious => {
                 let enabled = {
                     let config = self.niri.config.borrow();
-                    config.nacre.monitor_workspace_actions && config.layout.collections.enabled
+                    config.nacre.monitor_workspace_actions && config.layout.stacks.enabled
                 };
                 if enabled {
                     self.niri
                         .layout
-                        .rotate_workspace_sets(matches!(action, Action::RotateWorkspaceSetsNext));
+                        .rotate_stacks(matches!(action, Action::RotateStacksNext));
                     self.niri.queue_redraw_all();
                 }
             }
@@ -1593,7 +1672,7 @@ impl State {
                 }
             }
             Action::FocusWorkspace(reference) => {
-                self.niri.layout.show_workspace_collection(&reference);
+                self.niri.layout.show_workspace_stack(&reference);
                 if let Some((mut output, index)) =
                     self.niri.find_output_and_workspace_index(reference)
                 {
@@ -1631,48 +1710,48 @@ impl State {
                 // FIXME: granular
                 self.niri.queue_redraw_all();
             }
-            Action::FocusCollectionNext => {
-                self.niri.layout.focus_collection_next();
+            Action::FocusStackNext => {
+                self.niri.layout.focus_stack_next();
                 self.maybe_warp_cursor_to_focus();
                 self.niri.layer_shell_on_demand_focus = None;
                 self.niri.queue_redraw_all();
             }
-            Action::FocusCollectionPrevious => {
-                self.niri.layout.focus_collection_previous();
+            Action::FocusStackPrevious => {
+                self.niri.layout.focus_stack_previous();
                 self.maybe_warp_cursor_to_focus();
                 self.niri.layer_shell_on_demand_focus = None;
                 self.niri.queue_redraw_all();
             }
-            Action::FocusCollection(reference) => {
-                self.niri.layout.focus_collection_animated(&reference, None);
+            Action::FocusStack(reference) => {
+                self.niri.layout.focus_stack_animated(&reference, None);
                 self.maybe_warp_cursor_to_focus();
                 self.niri.layer_shell_on_demand_focus = None;
                 self.niri.queue_redraw_all();
             }
-            Action::CreateCollection(name) => {
-                self.niri.layout.create_collection(name);
+            Action::CreateStack(name) => {
+                self.niri.layout.create_stack(name);
                 self.maybe_warp_cursor_to_focus();
                 self.niri.layer_shell_on_demand_focus = None;
                 self.niri.queue_redraw_all();
             }
-            Action::SetCollectionName(reference, name) => {
-                if self.niri.layout.set_collection_name(&reference, name) {
+            Action::SetStackName(reference, name) => {
+                if self.niri.layout.set_stack_name(&reference, name) {
                     self.niri.queue_redraw_all();
                     self.ipc_refresh_layout();
                 }
             }
-            Action::MoveWindowToCollectionNext => {
-                self.niri.layout.move_window_to_collection_next();
+            Action::MoveWindowToStackNext => {
+                self.niri.layout.move_window_to_stack_next();
                 self.maybe_warp_cursor_to_focus();
                 self.niri.queue_redraw_all();
             }
-            Action::MoveWindowToCollectionPrevious => {
-                self.niri.layout.move_window_to_collection_previous();
+            Action::MoveWindowToStackPrevious => {
+                self.niri.layout.move_window_to_stack_previous();
                 self.maybe_warp_cursor_to_focus();
                 self.niri.queue_redraw_all();
             }
-            Action::MoveWindowToCollection(reference) => {
-                self.niri.layout.move_window_to_collection(&reference);
+            Action::MoveWindowToStack(reference) => {
+                self.niri.layout.move_window_to_stack(&reference);
                 self.maybe_warp_cursor_to_focus();
                 self.niri.queue_redraw_all();
             }
@@ -2470,16 +2549,34 @@ impl State {
             Action::StopCast(session_id) => {
                 self.niri.stop_cast(CastSessionId::from(session_id));
             }
-            Action::ToggleCollectionsView => {
+            Action::ToggleStacksView => {
                 self.niri.layout.toggle_stacks_view();
                 self.niri.queue_redraw_all();
             }
-            Action::CancelCollectionsView => {
+            Action::SwapStackWithMonitorNext | Action::SwapStackWithMonitorPrevious => {
+                if self.niri.config.borrow().nacre.monitor_workspace_actions {
+                    let next = matches!(action, Action::SwapStackWithMonitorNext);
+                    self.niri.layout.swap_stack_with_monitor(next);
+                    self.niri.layer_shell_on_demand_focus = None;
+                    self.niri.queue_redraw_all();
+                }
+            }
+            Action::UndoStackRestore => {
+                if self.niri.layout.undo_screen_restore() {
+                    self.niri.layer_shell_on_demand_focus = None;
+                    self.niri.queue_redraw_all();
+                }
+            }
+            Action::StartStackRename => {
+                self.niri.layout.start_stack_rename(None);
+                self.niri.queue_redraw_all();
+            }
+            Action::CancelStacksView => {
                 self.niri.layout.cancel_stacks_view();
                 self.niri.queue_redraw_all();
             }
-            Action::RemoveCollection(reference) => {
-                if self.niri.layout.remove_collection(reference.as_ref()) {
+            Action::RemoveStack(reference) => {
+                if self.niri.layout.remove_stack(reference.as_ref()) {
                     self.maybe_warp_cursor_to_focus();
                     self.niri.layer_shell_on_demand_focus = None;
                     self.niri.queue_redraw_all();
@@ -3074,9 +3171,28 @@ impl State {
 
             let is_overview_open = self.niri.layout.is_overview_open();
 
+            if is_overview_open && !pointer.is_grabbed() && button == Some(MouseButton::Left) {
+                let location = pointer.current_location();
+                let hit = self.stacks_view_press(location);
+                if let Some(stack) = hit.and_then(|hit| hit.name()) {
+                    let start_data = PointerGrabStartData {
+                        focus: None,
+                        button: button_code,
+                        location,
+                    };
+                    let grab = StackDragGrab::new(start_data, stack);
+                    pointer.set_grab(self, grab, serial, Focus::Clear);
+                    return;
+                }
+                if hit.is_some() {
+                    self.niri.suppressed_buttons.insert(button_code);
+                    return;
+                }
+            }
+
             if is_overview_open && !pointer.is_grabbed() && button == Some(MouseButton::Right) {
                 if let Some((output, ws)) = self.niri.workspace_under_cursor(true) {
-                    // Collection previews can include detached workspaces. Their local
+                    // Stack previews can include detached workspaces. Their local
                     // index is not an index on this output's monitor.
                     if ws.current_output() != Some(&output) {
                         return;
@@ -3396,7 +3512,7 @@ impl State {
                                     modifiers: Modifiers::empty(),
                                 },
                                 action: if stacks_wheel {
-                                    Action::FocusCollectionPrevious
+                                    Action::FocusStackPrevious
                                 } else {
                                     Action::FocusColumnLeftUnderMouse
                                 },
@@ -3412,7 +3528,7 @@ impl State {
                                     modifiers: Modifiers::empty(),
                                 },
                                 action: if stacks_wheel {
-                                    Action::FocusCollectionNext
+                                    Action::FocusStackNext
                                 } else {
                                     Action::FocusColumnRightUnderMouse
                                 },
@@ -3465,7 +3581,7 @@ impl State {
                                 modifiers: Modifiers::empty(),
                             },
                             action: if stacks_wheel {
-                                Action::FocusCollectionPrevious
+                                Action::FocusStackPrevious
                             } else {
                                 Action::FocusWorkspaceUpUnderMouse
                             },
@@ -3481,7 +3597,7 @@ impl State {
                                 modifiers: Modifiers::empty(),
                             },
                             action: if stacks_wheel {
-                                Action::FocusCollectionNext
+                                Action::FocusStackNext
                             } else {
                                 Action::FocusWorkspaceDownUnderMouse
                             },
@@ -3585,6 +3701,7 @@ impl State {
                             .layout
                             .view_offset_gesture_end(Some(true))
                             .is_some();
+                        redraw |= self.niri.layout.stacks_turn_gesture_end().is_some();
                     }
                 } else {
                     // Maybe begin, then update.
@@ -3606,7 +3723,11 @@ impl State {
                             redraw = true;
                         }
                     } else {
-                        if action.begin() {
+                        // In the view of all stacks two fingers slide the windows of the shown
+                        // stack, and the stacks themselves anywhere else.
+                        if action.begin() && self.begin_stacks_turn(false) {
+                            redraw = true;
+                        } else if action.begin() {
                             if let Some((output, ws)) = self.niri.workspace_under_cursor(true) {
                                 if ws.current_output() == Some(&output) {
                                     if let Some((ws_idx, _)) =
@@ -3630,6 +3751,11 @@ impl State {
                         if let Some(Some(_)) = res {
                             redraw = true;
                         }
+                        redraw |= self
+                            .niri
+                            .layout
+                            .stacks_turn_gesture_update(horizontal, timestamp)
+                            .is_some();
                     }
                 }
 
@@ -3653,6 +3779,7 @@ impl State {
                             .layout
                             .view_offset_gesture_end(Some(true))
                             .is_some();
+                        redraw |= self.niri.layout.stacks_turn_gesture_end().is_some();
                     }
                 }
                 if redraw {
@@ -4043,22 +4170,21 @@ impl State {
             // We handled this event.
             return;
         } else if event.fingers() == 4 {
-            let config = self.niri.config.borrow().gestures.collection_switch;
+            let config = self.niri.config.borrow().gestures.stack_switch;
             let output = self.niri.output_under_cursor();
-            if should_recognize_collection_swipe(
+            if should_recognize_stack_swipe(
                 event.fingers(),
                 config.fingers,
                 config.on,
                 config.has_supported_finger_count(),
-                output.as_ref().is_some_and(|output| {
-                    self.niri.layout.collection_switch_gesture_available(output)
-                }),
+                output
+                    .as_ref()
+                    .is_some_and(|output| self.niri.layout.stack_switch_gesture_available(output)),
                 self.niri.layout.is_overview_open(),
             ) {
-                self.niri.gesture_swipe_collection_cumulative = Some((0., 0.));
-                self.niri.gesture_swipe_collection_output = output;
-                self.niri.gesture_swipe_collection_mode =
-                    Some(crate::niri::CollectionSwipeMode::Recognizing);
+                self.niri.gesture_swipe_stack_cumulative = Some((0., 0.));
+                self.niri.gesture_swipe_stack_output = output;
+                self.niri.gesture_swipe_stack_mode = Some(crate::niri::StackSwipeMode::Recognizing);
                 return;
             }
 
@@ -4068,22 +4194,21 @@ impl State {
             // We handled this event.
             return;
         } else {
-            let config = self.niri.config.borrow().gestures.collection_switch;
+            let config = self.niri.config.borrow().gestures.stack_switch;
             let output = self.niri.output_under_cursor();
-            if should_recognize_collection_swipe(
+            if should_recognize_stack_swipe(
                 event.fingers(),
                 config.fingers,
                 config.on,
                 config.has_supported_finger_count(),
-                output.as_ref().is_some_and(|output| {
-                    self.niri.layout.collection_switch_gesture_available(output)
-                }),
+                output
+                    .as_ref()
+                    .is_some_and(|output| self.niri.layout.stack_switch_gesture_available(output)),
                 self.niri.layout.is_overview_open(),
             ) {
-                self.niri.gesture_swipe_collection_cumulative = Some((0., 0.));
-                self.niri.gesture_swipe_collection_output = output;
-                self.niri.gesture_swipe_collection_mode =
-                    Some(crate::niri::CollectionSwipeMode::Recognizing);
+                self.niri.gesture_swipe_stack_cumulative = Some((0., 0.));
+                self.niri.gesture_swipe_stack_output = output;
+                self.niri.gesture_swipe_stack_mode = Some(crate::niri::StackSwipeMode::Recognizing);
                 return;
             }
         }
@@ -4132,38 +4257,34 @@ impl State {
             delta_x = -delta_x;
             delta_y = -delta_y;
         }
-        let collection_pan_delta = collection_swipe_pan_delta(raw_delta_x, natural_scroll);
+        let stack_pan_delta = stack_swipe_pan_delta(raw_delta_x, natural_scroll);
 
-        if let Some(crate::niri::CollectionSwipeMode::Recognizing) =
-            self.niri.gesture_swipe_collection_mode
-        {
-            let Some((sum_x, sum_y)) = self.niri.gesture_swipe_collection_cumulative.as_mut()
-            else {
-                self.niri.gesture_swipe_collection_mode = None;
-                self.niri.gesture_swipe_collection_output = None;
+        if let Some(crate::niri::StackSwipeMode::Recognizing) = self.niri.gesture_swipe_stack_mode {
+            let Some((sum_x, sum_y)) = self.niri.gesture_swipe_stack_cumulative.as_mut() else {
+                self.niri.gesture_swipe_stack_mode = None;
+                self.niri.gesture_swipe_stack_output = None;
                 return;
             };
             *sum_x += delta_x;
             *sum_y += uninverted_delta_y;
             let (sum_x, sum_y) = (*sum_x, *sum_y);
-            let Some(axis) = classify_collection_swipe(sum_x, sum_y) else {
+            let Some(axis) = classify_stack_swipe(sum_x, sum_y) else {
                 return;
             };
-            self.niri.gesture_swipe_collection_cumulative = None;
-            if axis == CollectionSwipeAxis::Horizontal {
-                let Some(output) = self.niri.gesture_swipe_collection_output.clone() else {
-                    self.niri.gesture_swipe_collection_mode = None;
+            self.niri.gesture_swipe_stack_cumulative = None;
+            if axis == StackSwipeAxis::Horizontal {
+                let Some(output) = self.niri.gesture_swipe_stack_output.clone() else {
+                    self.niri.gesture_swipe_stack_mode = None;
                     return;
                 };
-                if !self.niri.layout.collection_switch_gesture_begin(&output) {
-                    self.niri.gesture_swipe_collection_mode = None;
-                    self.niri.gesture_swipe_collection_output = None;
+                if !self.niri.layout.stack_switch_gesture_begin(&output) {
+                    self.niri.gesture_swipe_stack_mode = None;
+                    self.niri.gesture_swipe_stack_output = None;
                     return;
                 }
-                self.niri.gesture_swipe_collection_mode =
-                    Some(crate::niri::CollectionSwipeMode::Switching);
-                if let Some(output) = self.niri.layout.collection_switch_gesture_update(
-                    collection_pan_delta,
+                self.niri.gesture_swipe_stack_mode = Some(crate::niri::StackSwipeMode::Switching);
+                if let Some(output) = self.niri.layout.stack_switch_gesture_update(
+                    stack_pan_delta,
                     Duration::from_micros(event.time()),
                 ) {
                     self.niri.queue_redraw(&output);
@@ -4171,8 +4292,8 @@ impl State {
                 return;
             }
 
-            self.niri.gesture_swipe_collection_mode = None;
-            self.niri.gesture_swipe_collection_output = None;
+            self.niri.gesture_swipe_stack_mode = None;
+            self.niri.gesture_swipe_stack_output = None;
             self.niri.layout.overview_gesture_begin();
             if self
                 .niri
@@ -4186,13 +4307,14 @@ impl State {
         }
 
         if matches!(
-            self.niri.gesture_swipe_collection_mode,
-            Some(crate::niri::CollectionSwipeMode::Switching)
+            self.niri.gesture_swipe_stack_mode,
+            Some(crate::niri::StackSwipeMode::Switching)
         ) {
-            if let Some(output) = self.niri.layout.collection_switch_gesture_update(
-                collection_pan_delta,
-                Duration::from_micros(event.time()),
-            ) {
+            if let Some(output) = self
+                .niri
+                .layout
+                .stack_switch_gesture_update(stack_pan_delta, Duration::from_micros(event.time()))
+            {
                 self.niri.queue_redraw(&output);
             }
             return;
@@ -4210,7 +4332,9 @@ impl State {
                 self.niri.gesture_swipe_3f_cumulative = None;
 
                 if let Some(output) = self.niri.output_under_cursor() {
-                    if cx.abs() > cy.abs() {
+                    if cx.abs() > cy.abs() && self.begin_stacks_turn(true) {
+                        // Three fingers always turn the stacks in the view of all of them.
+                    } else if cx.abs() > cy.abs() {
                         let output_ws = if is_overview_open {
                             self.niri.workspace_under_cursor(true)
                         } else {
@@ -4255,6 +4379,15 @@ impl State {
             if let Some(output) = output {
                 self.niri.queue_redraw(&output);
             }
+            handled = true;
+        }
+
+        if let Some(output) = self
+            .niri
+            .layout
+            .stacks_turn_gesture_update(delta_x, timestamp)
+        {
+            self.niri.queue_redraw(&output);
             handled = true;
         }
 
@@ -4303,22 +4436,18 @@ impl State {
     fn on_gesture_swipe_end<I: InputBackend>(&mut self, event: I::GestureSwipeEndEvent) {
         self.niri.gesture_swipe_3f_cumulative = None;
 
-        match self.niri.gesture_swipe_collection_mode.take() {
-            Some(crate::niri::CollectionSwipeMode::Switching) => {
-                if let Some(output) = self
-                    .niri
-                    .layout
-                    .collection_switch_gesture_end(event.cancelled())
-                {
+        match self.niri.gesture_swipe_stack_mode.take() {
+            Some(crate::niri::StackSwipeMode::Switching) => {
+                if let Some(output) = self.niri.layout.stack_switch_gesture_end(event.cancelled()) {
                     self.niri.queue_redraw(&output);
                 }
-                self.niri.gesture_swipe_collection_cumulative = None;
-                self.niri.gesture_swipe_collection_output = None;
+                self.niri.gesture_swipe_stack_cumulative = None;
+                self.niri.gesture_swipe_stack_output = None;
                 return;
             }
-            Some(crate::niri::CollectionSwipeMode::Recognizing) => {
-                self.niri.gesture_swipe_collection_cumulative = None;
-                self.niri.gesture_swipe_collection_output = None;
+            Some(crate::niri::StackSwipeMode::Recognizing) => {
+                self.niri.gesture_swipe_stack_cumulative = None;
+                self.niri.gesture_swipe_stack_output = None;
                 return;
             }
             None => {}
@@ -4333,6 +4462,11 @@ impl State {
 
         let res = self.niri.layout.view_offset_gesture_end(Some(true));
         if let Some(output) = res {
+            self.niri.queue_redraw(&output);
+            handled = true;
+        }
+
+        if let Some(output) = self.niri.layout.stacks_turn_gesture_end() {
             self.niri.queue_redraw(&output);
             handled = true;
         }
@@ -4541,6 +4675,15 @@ impl State {
                 && under.layer.is_none()
                 && under.output.is_some()
             {
+                match self.stacks_view_press(pos) {
+                    Some(StacksHit::Name(stack)) => {
+                        self.niri.layout.start_stack_rename(Some(stack));
+                        return;
+                    }
+                    Some(StacksHit::Control(_)) => return,
+                    None => (),
+                }
+
                 let (output, pos_within_output) = self.niri.output_under(pos).unwrap();
                 let output = output.clone();
 
@@ -4728,7 +4871,10 @@ impl State {
     fn grab_can_be_cancelled_with_esc(grab: &(dyn PointerGrab<State> + 'static)) -> bool {
         let grab = grab.as_any();
 
-        grab.is::<PickWindowGrab>() || grab.is::<PickColorGrab>() || Self::is_dnd_grab(grab)
+        grab.is::<PickWindowGrab>()
+            || grab.is::<PickColorGrab>()
+            || grab.is::<StackDragGrab>()
+            || Self::is_dnd_grab(grab)
     }
 }
 
@@ -5071,22 +5217,35 @@ fn hardcoded_overview_bind(raw: Keysym, mods: ModifiersState, stacks: bool) -> O
     let mut repeat = true;
     let action = match raw {
         // The view of all stacks (NN0056).
-        Keysym::Tab if back => Action::FocusCollectionPrevious,
-        Keysym::Left if stacks => Action::FocusCollectionPrevious,
-        Keysym::Right | Keysym::Tab if stacks => Action::FocusCollectionNext,
+        Keysym::Tab if back => Action::FocusStackPrevious,
+        Keysym::Left if stacks => Action::FocusStackPrevious,
+        Keysym::Right | Keysym::Tab if stacks => Action::FocusStackNext,
         Keysym::Up if stacks => Action::FocusWorkspaceUp,
         Keysym::Down if stacks => Action::FocusWorkspaceDown,
         Keysym::Escape if stacks => {
             repeat = false;
-            Action::CancelCollectionsView
+            Action::CancelStacksView
         }
         Keysym::n if stacks => {
             repeat = false;
-            Action::CreateCollection(None)
+            Action::CreateStack(None)
         }
         Keysym::Delete if stacks => {
             repeat = false;
-            Action::RemoveCollection(None)
+            Action::RemoveStack(None)
+        }
+        Keysym::r | Keysym::F2 if stacks => {
+            repeat = false;
+            Action::StartStackRename
+        }
+        Keysym::s if stacks => {
+            repeat = false;
+            Action::RotateStacksNext
+        }
+        digit if stacks && (Keysym::_1.raw()..=Keysym::_9.raw()).contains(&digit.raw()) => {
+            repeat = false;
+            let number = (digit.raw() - Keysym::_0.raw()) as u8;
+            Action::FocusStack(niri_config::WorkspaceReference::Index(number))
         }
         Keysym::Escape | Keysym::Return => {
             repeat = false;
@@ -5520,53 +5679,53 @@ mod tests {
     use crate::animation::Clock;
 
     #[test]
-    fn collection_swipe_axis_recognition_preserves_vertical_overview_and_threshold() {
+    fn stack_swipe_axis_recognition_preserves_vertical_overview_and_threshold() {
         assert_eq!(
-            classify_collection_swipe(15., 0.),
+            classify_stack_swipe(15., 0.),
             None,
             "sub-threshold motion remains undecided"
         );
         assert_eq!(
-            classify_collection_swipe(-20., 4.),
-            Some(CollectionSwipeAxis::Horizontal)
+            classify_stack_swipe(-20., 4.),
+            Some(StackSwipeAxis::Horizontal)
         );
         assert_eq!(
-            classify_collection_swipe(3., 20.),
-            Some(CollectionSwipeAxis::Vertical)
+            classify_stack_swipe(3., 20.),
+            Some(StackSwipeAxis::Vertical)
         );
     }
 
     #[test]
-    fn collection_swipe_recognition_respects_enable_fingers_and_layout_state() {
+    fn stack_swipe_recognition_respects_enable_fingers_and_layout_state() {
         let available = true;
         let closed = false;
-        assert!(should_recognize_collection_swipe(
+        assert!(should_recognize_stack_swipe(
             4, 4, true, true, available, closed
         ));
-        assert!(should_recognize_collection_swipe(
+        assert!(should_recognize_stack_swipe(
             5, 5, true, true, available, closed
         ));
-        assert!(!should_recognize_collection_swipe(
+        assert!(!should_recognize_stack_swipe(
             3, 3, true, false, available, closed
         ));
-        assert!(!should_recognize_collection_swipe(
+        assert!(!should_recognize_stack_swipe(
             4, 4, false, true, available, closed
         ));
-        assert!(!should_recognize_collection_swipe(
+        assert!(!should_recognize_stack_swipe(
             4, 4, true, true, false, closed
         ));
-        assert!(!should_recognize_collection_swipe(
+        assert!(!should_recognize_stack_swipe(
             4, 4, true, true, available, true
         ));
     }
 
     #[test]
-    fn collection_swipe_pan_matches_native_direction_with_natural_scroll() {
+    fn stack_swipe_pan_matches_native_direction_with_natural_scroll() {
         let raw_finger_right = 12.;
-        assert_eq!(collection_swipe_pan_delta(raw_finger_right, false), -12.);
-        assert_eq!(collection_swipe_pan_delta(raw_finger_right, true), 12.);
-        assert_eq!(collection_swipe_pan_delta(-raw_finger_right, false), 12.);
-        assert_eq!(collection_swipe_pan_delta(-raw_finger_right, true), -12.);
+        assert_eq!(stack_swipe_pan_delta(raw_finger_right, false), -12.);
+        assert_eq!(stack_swipe_pan_delta(raw_finger_right, true), 12.);
+        assert_eq!(stack_swipe_pan_delta(-raw_finger_right, false), 12.);
+        assert_eq!(stack_swipe_pan_delta(-raw_finger_right, true), -12.);
     }
 
     #[test]

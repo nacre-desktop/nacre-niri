@@ -6,7 +6,7 @@ use super::Fixture;
 
 fn one_window() -> (Fixture, ClientId, WlSurface) {
     let mut config = Config::default();
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     let mut fixture = Fixture::with_config(config);
     fixture.add_output(1, (1280, 720));
     let client = fixture.add_client();
@@ -42,9 +42,9 @@ fn add_window(fixture: &mut Fixture) {
 }
 
 #[test]
-fn shown_collection_workspaces_have_ipc_monitor_state_after_switch() {
+fn shown_stack_workspaces_have_ipc_monitor_state_after_switch() {
     let mut config = Config::default();
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     let mut fixture = Fixture::with_config(config);
     fixture.add_output(1, (1280, 720));
     let ipc_server = crate::ipc::server::IpcServer::start(&fixture.niri().event_loop, None)
@@ -52,30 +52,30 @@ fn shown_collection_workspaces_have_ipc_monitor_state_after_switch() {
     let events = ipc_server.subscribe_standard_events();
     fixture.niri().ipc_server = Some(ipc_server);
 
-    let original = fixture.niri().layout.collections()[0].id;
+    let original = fixture.niri().layout.stacks()[0].id;
     fixture.niri_state().ipc_refresh_layout();
     while events.try_recv().is_ok() {}
-    let shown = fixture.niri().layout.create_collection(None);
+    let shown = fixture.niri().layout.create_stack(None);
     assert_ne!(original, shown);
     fixture.niri_state().ipc_refresh_layout();
     while events.try_recv().is_ok() {}
 
-    // A detached collection is represented in the global workspace query without
+    // A detached stack is represented in the global workspace query without
     // pretending that it belongs to a monitor.
     let original_workspace_ids = fixture
         .niri()
         .layout
-        .collections()
+        .stacks()
         .into_iter()
-        .find(|collection| collection.id == original)
-        .expect("original collection exists")
+        .find(|stack| stack.id == original)
+        .expect("original stack exists")
         .workspace_ids;
     let detached_workspace_id = fixture
         .niri()
         .layout
         .workspaces()
         .find(|(_, _, ws)| original_workspace_ids.contains(&ws.id().get()))
-        .expect("new collection has a workspace");
+        .expect("new stack has a workspace");
     assert!(detached_workspace_id.0.is_none());
     let detached_workspace_id = detached_workspace_id.2.id();
     let ipc_original = fixture
@@ -91,12 +91,12 @@ fn shown_collection_workspaces_have_ipc_monitor_state_after_switch() {
     assert!(!ipc_original.is_active);
     assert!(!ipc_original.is_focused);
 
-    // Showing the collection swaps its stack onto the active monitor. These are the
+    // Showing the stack swaps its stack onto the active monitor. These are the
     // values consumed by the IPC WorkspacesChanged snapshot.
     fixture
         .niri()
         .layout
-        .focus_collection(&niri_config::WorkspaceReference::Id(original));
+        .focus_stack(&niri_config::WorkspaceReference::Id(original));
     fixture.niri_state().ipc_refresh_layout();
     let mut emitted = Vec::new();
     while let Ok(event) = events.try_recv() {
@@ -107,7 +107,7 @@ fn shown_collection_workspaces_have_ipc_monitor_state_after_switch() {
         _ => None,
     });
     let event_workspace = event_workspaces
-        .expect("collection switch emits standard WorkspacesChanged")
+        .expect("stack switch emits standard WorkspacesChanged")
         .into_iter()
         .find(|workspace| workspace.id == detached_workspace_id.get())
         .expect("event includes shown workspace");
@@ -161,34 +161,36 @@ fn shown_collection_workspaces_have_ipc_monitor_state_after_switch() {
 }
 
 #[test]
-fn mru_and_overview_survive_hidden_populated_collection() {
+fn mru_and_overview_survive_hidden_populated_stack() {
     let (mut fixture, _client, _surface) = one_window();
-    let original = fixture.niri().layout.collections()[0].id;
+    let original = fixture.niri().layout.stacks()[0].id;
 
-    // The original populated collection is hidden and therefore has no output in
-    // the workspace query. MRU still constructs safely while another collection
+    // The original populated stack is hidden and therefore has no output in
+    // the workspace query. MRU still constructs safely while another stack
     // is active.
-    fixture.niri().layout.create_collection(None);
+    fixture.niri().layout.create_stack(None);
     fixture.add_output(2, (1024, 768));
     fixture.niri_focus_output(2);
     add_window(&mut fixture);
     let detached_id = fixture
         .niri()
         .layout
-        .collections()
+        .stacks()
         .into_iter()
-        .find(|collection| collection.output.as_deref() == Some("headless-2"))
-        .expect("second output collection exists")
+        .find(|stack| stack.output.as_deref() == Some("headless-2"))
+        .expect("second output stack exists")
         .id;
     let detached_output = fixture.niri_output(2);
     fixture.niri().remove_output(&detached_output);
+    // Its stack is shown in place of the empty one, so put an empty one in front again.
+    fixture.niri().layout.create_stack(None);
     let detached_workspace_ids = fixture
         .niri()
         .layout
-        .collections()
+        .stacks()
         .into_iter()
-        .find(|collection| collection.id == detached_id)
-        .expect("populated detached collection is retained")
+        .find(|stack| stack.id == detached_id)
+        .expect("populated detached stack is retained")
         .workspace_ids;
     assert!(fixture
         .niri()
@@ -200,10 +202,10 @@ fn mru_and_overview_survive_hidden_populated_collection() {
     let hidden_workspace_ids = fixture
         .niri()
         .layout
-        .collections()
+        .stacks()
         .into_iter()
-        .find(|collection| collection.id == original)
-        .expect("original collection exists")
+        .find(|stack| stack.id == original)
+        .expect("original stack exists")
         .workspace_ids;
     assert!(
         fixture
@@ -225,7 +227,7 @@ fn mru_and_overview_survive_hidden_populated_collection() {
     niri.layout.close_overview();
     assert!(!niri.layout.is_overview_open());
     niri.layout
-        .focus_collection(&niri_config::WorkspaceReference::Id(original));
+        .focus_stack(&niri_config::WorkspaceReference::Id(original));
     let wmru = crate::ui::mru::WindowMru::new(niri);
     assert!(!wmru.is_empty());
     let output = niri.layout.active_output().unwrap().clone();
@@ -248,10 +250,10 @@ fn mru_and_overview_survive_hidden_populated_collection() {
 }
 
 #[test]
-fn dispatched_workspace_mru_overview_and_screenshot_actions_tolerate_collections() {
+fn dispatched_workspace_mru_overview_and_screenshot_actions_tolerate_stacks() {
     let (mut fixture, _client, _surface) = one_window();
-    fixture.niri().layout.create_collection(None);
-    fixture.niri().layout.create_collection(None);
+    fixture.niri().layout.create_stack(None);
+    fixture.niri().layout.create_stack(None);
 
     use niri_config::Action;
     let state = fixture.niri_state();
@@ -259,10 +261,10 @@ fn dispatched_workspace_mru_overview_and_screenshot_actions_tolerate_collections
     assert!(state.niri.layout.is_overview_open());
     state.do_action(Action::CloseOverview, false);
     assert!(!state.niri.layout.is_overview_open());
-    state.do_action(Action::FocusCollectionPrevious, false);
-    state.do_action(Action::FocusCollectionNext, false);
-    state.do_action(Action::MoveWindowToCollectionPrevious, false);
-    state.do_action(Action::MoveWindowToCollectionNext, false);
+    state.do_action(Action::FocusStackPrevious, false);
+    state.do_action(Action::FocusStackNext, false);
+    state.do_action(Action::MoveWindowToStackPrevious, false);
+    state.do_action(Action::MoveWindowToStackNext, false);
     state.do_action(Action::ScreenshotScreen(false, false, None), false);
     state.do_action(Action::ScreenshotWindow(false, false, None), false);
     state.do_action(Action::Screenshot(true, None), false);
@@ -286,15 +288,15 @@ struct ActionContext {
     active_workspace: u64,
     hidden_workspace: u64,
     detached_workspace: u64,
-    active_collection: u64,
-    hidden_collection: u64,
-    detached_collection: u64,
+    active_stack: u64,
+    hidden_stack: u64,
+    detached_stack: u64,
 }
 
 fn action_fixture(populated: bool) -> (Fixture, ActionContext) {
     let mut config = Config::default();
-    config.layout.collections.enabled = true;
-    config.layout.collections.names = vec!["home".into(), "kept-empty".into(), "detached".into()];
+    config.layout.stacks.enabled = true;
+    config.layout.stacks.names = vec!["home".into(), "kept-empty".into(), "detached".into()];
     let mut fixture = Fixture::with_config(config);
     let ipc = crate::ipc::server::IpcServer::start(&fixture.niri().event_loop, None)
         .expect("headless IPC query state");
@@ -309,14 +311,14 @@ fn action_fixture(populated: bool) -> (Fixture, ActionContext) {
     } else {
         0
     };
-    fixture.niri().layout.create_collection(None);
+    fixture.niri().layout.create_stack(None);
 
     fixture.add_output(2, (1024, 768));
     fixture.niri_focus_output(2);
     fixture
         .niri()
         .layout
-        .focus_collection(&niri_config::WorkspaceReference::Name("detached".into()));
+        .focus_stack(&niri_config::WorkspaceReference::Name("detached".into()));
     if populated {
         add_window(&mut fixture);
     }
@@ -337,14 +339,16 @@ fn action_fixture(populated: bool) -> (Fixture, ActionContext) {
     fixture.niri().remove_output(&detached_output);
 
     fixture.add_output(3, (800, 600));
-    // Hotplug intentionally reuses the most recently focused detached desk. Switch to a fresh
-    // third-output desk so this action matrix still has a real detached-window target.
+    // Hotplug intentionally reuses the most recently focused detached stack. Switch to a fresh
+    // third-output stack so this action matrix still has a real detached-window target.
     fixture.niri_focus_output(2);
     fixture
         .niri()
         .layout
-        .create_collection(Some("dispatch-current".into()));
+        .create_stack(Some("dispatch-current".into()));
     fixture.niri_focus_output(1);
+    // The unplugged stack may be shown here in place of an empty one.
+    fixture.niri().layout.create_stack(None);
     if populated {
         add_window(&mut fixture);
     }
@@ -371,24 +375,24 @@ fn action_fixture(populated: bool) -> (Fixture, ActionContext) {
             .map(|(_, _, ws)| ws.id().get())
             .expect("window workspace exists")
     };
-    let configured_collections = fixture.niri().layout.collections();
-    let workspace_in_collection = |name: &str| {
-        configured_collections
+    let configured_stacks = fixture.niri().layout.stacks();
+    let workspace_in_stack = |name: &str| {
+        configured_stacks
             .iter()
             .into_iter()
-            .find(|collection| collection.name.as_deref() == Some(name))
-            .and_then(|collection| collection.workspace_ids.first().copied())
-            .expect("configured collection workspace")
+            .find(|stack| stack.name.as_deref() == Some(name))
+            .and_then(|stack| stack.workspace_ids.first().copied())
+            .expect("configured stack workspace")
     };
     let hidden_workspace = if populated {
         workspace_id_for_window(&mut fixture, first_window)
     } else {
-        workspace_in_collection("home")
+        workspace_in_stack("home")
     };
     let detached_workspace = if populated {
         workspace_id_for_window(&mut fixture, detached_window)
     } else {
-        workspace_in_collection("detached")
+        workspace_in_stack("detached")
     };
     fixture.niri().layout.set_workspace_name(
         "home-workspace".into(),
@@ -408,27 +412,27 @@ fn action_fixture(populated: bool) -> (Fixture, ActionContext) {
         .workspaces()
         .map(|(_, _, ws)| (ws.id().get(), ws.has_windows()))
         .collect();
-    let collections = fixture.niri().layout.collections();
-    let collection_with_workspace = |workspace_id| {
-        collections
+    let stacks = fixture.niri().layout.stacks();
+    let stack_with_workspace = |workspace_id| {
+        stacks
             .iter()
-            .find(|collection| collection.workspace_ids.contains(&workspace_id))
-            .expect("workspace collection exists")
+            .find(|stack| stack.workspace_ids.contains(&workspace_id))
+            .expect("workspace stack exists")
             .id
     };
-    let active_collection = collection_with_workspace(active_workspace);
-    let hidden_collection = collection_with_workspace(hidden_workspace);
-    let detached_collection = collection_with_workspace(detached_workspace);
-    assert!(collections.iter().any(|collection| {
-        collection.output.is_none() && collection.workspace_ids.contains(&detached_workspace)
+    let active_stack = stack_with_workspace(active_workspace);
+    let hidden_stack = stack_with_workspace(hidden_workspace);
+    let detached_stack = stack_with_workspace(detached_workspace);
+    assert!(stacks.iter().any(|stack| {
+        stack.output.is_none() && stack.workspace_ids.contains(&detached_workspace)
     }));
     assert!(fixture.niri().layout.workspaces().any(|(monitor, _, ws)| {
         monitor.is_none() && ws.id().get() == detached_workspace && ws.has_windows() == populated
     }));
-    assert!(collections.iter().any(|collection| {
-        collection.name.as_deref() == Some("kept-empty")
-            && collection.output.is_none()
-            && collection.workspace_ids.iter().any(|id| {
+    assert!(stacks.iter().any(|stack| {
+        stack.name.as_deref() == Some("kept-empty")
+            && stack.output.is_none()
+            && stack.workspace_ids.iter().any(|id| {
                 workspace_window_state
                     .iter()
                     .any(|(ws_id, has_windows)| ws_id == id && !has_windows)
@@ -444,9 +448,9 @@ fn action_fixture(populated: bool) -> (Fixture, ActionContext) {
             active_workspace,
             hidden_workspace,
             detached_workspace,
-            active_collection,
-            hidden_collection,
-            detached_collection,
+            active_stack,
+            hidden_stack,
+            detached_stack,
         },
     )
 }
@@ -591,36 +595,30 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
             Action::FocusWorkspace(W::Name("home-workspace".into()))
         }),
         ("FocusWorkspacePrevious", |_| Action::FocusWorkspacePrevious),
-        ("FocusCollectionNext", |_| Action::FocusCollectionNext),
-        ("FocusCollectionPrevious", |_| {
-            Action::FocusCollectionPrevious
+        ("FocusStackNext", |_| Action::FocusStackNext),
+        ("FocusStackPrevious", |_| Action::FocusStackPrevious),
+        ("FocusStackId", |c| {
+            Action::FocusStack(W::Id(c.hidden_stack))
         }),
-        ("FocusCollectionId", |c| {
-            Action::FocusCollection(W::Id(c.hidden_collection))
+        ("FocusStackActive", |c| {
+            Action::FocusStack(W::Id(c.active_stack))
         }),
-        ("FocusCollectionActive", |c| {
-            Action::FocusCollection(W::Id(c.active_collection))
+        ("FocusStackActive", |c| {
+            Action::FocusStack(W::Id(c.active_stack))
         }),
-        ("FocusCollectionActive", |c| {
-            Action::FocusCollection(W::Id(c.active_collection))
+        ("FocusStackIndex", |_| Action::FocusStack(W::Index(1))),
+        ("FocusStackName", |_| {
+            Action::FocusStack(W::Name("home".into()))
         }),
-        ("FocusCollectionIndex", |_| {
-            Action::FocusCollection(W::Index(1))
+        ("CreateStack", |_| {
+            Action::CreateStack(Some("matrix".into()))
         }),
-        ("FocusCollectionName", |_| {
-            Action::FocusCollection(W::Name("home".into()))
+        ("MoveWindowToStackNext", |_| Action::MoveWindowToStackNext),
+        ("MoveWindowToStackPrevious", |_| {
+            Action::MoveWindowToStackPrevious
         }),
-        ("CreateCollection", |_| {
-            Action::CreateCollection(Some("matrix".into()))
-        }),
-        ("MoveWindowToCollectionNext", |_| {
-            Action::MoveWindowToCollectionNext
-        }),
-        ("MoveWindowToCollectionPrevious", |_| {
-            Action::MoveWindowToCollectionPrevious
-        }),
-        ("MoveWindowToCollection", |c| {
-            Action::MoveWindowToCollection(W::Id(c.detached_collection))
+        ("MoveWindowToStack", |c| {
+            Action::MoveWindowToStack(W::Id(c.detached_stack))
         }),
         ("MoveWindowToWorkspaceDown", |_| {
             Action::MoveWindowToWorkspaceDown(false)
@@ -858,9 +856,9 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
         ("ClearDynamicCastTarget", |_| Action::ClearDynamicCastTarget),
         ("StopCast", |_| Action::StopCast(0)),
         ("ToggleOverview", |_| Action::ToggleOverview),
-        ("ToggleCollectionsView", |_| Action::ToggleCollectionsView),
-        ("CancelCollectionsView", |_| Action::CancelCollectionsView),
-        ("RemoveCollection", |_| Action::RemoveCollection(None)),
+        ("ToggleStacksView", |_| Action::ToggleStacksView),
+        ("CancelStacksView", |_| Action::CancelStacksView),
+        ("RemoveStack", |_| Action::RemoveStack(None)),
         ("ShowHotkeyOverlay", |_| Action::ShowHotkeyOverlay),
         ("ToggleWindowUrgent", |c| {
             Action::ToggleWindowUrgent(c.hidden_window)

@@ -3,7 +3,7 @@
 A required locked frame returning `RenderResult::Skipped` previously called
 `unlock()` during acquisition. Dropping Smithay’s unconfirmed `SessionLocker`
 sent `finished`, leaving the session unlocked without a client unlock request.
-Clasp M0 reproduced this on nacre-niri `1028c5b9`.
+Clasp M0 reproduced this on Lamella `1028c5b9`.
 
 ## Policy
 

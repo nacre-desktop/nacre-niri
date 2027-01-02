@@ -1,7 +1,7 @@
 # NN0012: overview geometry and preview cost
 
-The r2847 collection overview replaced the monitor's workspace-window renderer
-with its own collection-column renderer. The surrounding render path still drew
+The r2847 stack overview replaced the monitor's workspace-window renderer
+with its own stack-column renderer. The surrounding render path still drew
 workspace layers, backgrounds, and shadows using native monitor geometry. Thus
 the frame and its windows could have different origins, sizes, and animation
 positions. The hover camera was also bypassed by the replacement window path.
@@ -12,19 +12,19 @@ to describe one placement in an output frame; this duplicate is a concrete cause
 of unreliable background damage. The owner's reported garbage is consistent with
 this defect; physical display tearing is not established by a headless test.
 
-Each output now keeps its shown collection on the native workspace path. Only
-hidden and detached collections use side previews, with one transform for their
-windows, background, and shadow. Collections shown on other connected outputs
+Each output now keeps its shown stack on the native workspace path. Only
+hidden and detached stacks use side previews, with one transform for their
+windows, background, and shadow. Stacks shown on other connected outputs
 are excluded: the other monitor already presents them. Side columns occupy the
 space remaining beside the native overview, preserving its zoom and camera.
-Scrolling columns can extend outside the native monitor viewport. In collection
+Scrolling columns can extend outside the native monitor viewport. In stack
 overview, their final transformed elements are clipped to the workspace background
 so they cannot cover a neighbouring frame or hidden side column. This crop uses
 output pixels after scaling and relocation, including matching damage and shader
 source coordinates; normal workspace switching keeps its existing bounds.
 
-The old render preparation visited every collection for every output and then
-prepared the output's normal workspaces again. Shown collections now prepare and
+The old render preparation visited every stack for every output and then
+prepared the output's normal workspaces again. Shown stacks now prepare and
 render through their native monitor. Hidden workspace geometry and GLES snapshots
 are cached. Source commits, layout changes, urgency, animation, capture target,
 output scale, renderer context, and wallpaper damage invalidate the relevant cache.
