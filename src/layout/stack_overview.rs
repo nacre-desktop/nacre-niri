@@ -150,7 +150,7 @@ pub(super) struct StacksView {
     /// How far the other stacks still are outside their place, from 1 to 0. They come in from the
     /// sides when the plain overview, which has only the shown stack, zooms out to this view.
     arrival: Animation,
-    /// Turning into the plain overview, which was opened while this view was closing.
+    /// Turning into the plain overview.
     leaving: bool,
     /// The stack shown when the view opened; cancelling returns to it.
     origin: Option<u64>,
@@ -425,8 +425,12 @@ impl<W: LayoutElement> Layout<W> {
     /// Open the overview zoomed out to all stacks, zoom an open overview out to them, or close this
     /// view.
     pub fn toggle_stacks_view(&mut self) {
-        if !self.options.layout.stacks.enabled || self.stacks_view_is_open() {
+        if !self.options.layout.stacks.enabled {
             self.toggle_overview();
+            return;
+        }
+        if self.stacks_view_is_open() {
+            self.close_overview();
             return;
         }
         self.update_hidden_stack_sizes();
@@ -451,7 +455,7 @@ impl<W: LayoutElement> Layout<W> {
             self.stack_overview.clear();
             self.set_monitors_overview_state();
         } else {
-            self.toggle_overview_or_stacks_view();
+            self.open_or_close_overview();
         }
     }
 
@@ -488,7 +492,7 @@ impl<W: LayoutElement> Layout<W> {
         if let Some(origin) = self.stacks_view.as_ref().and_then(|view| view.origin) {
             self.focus_stack_animated(&niri_config::WorkspaceReference::Id(origin), None);
         }
-        self.toggle_overview();
+        self.close_overview();
     }
 
     /// Drop the view once the overview has closed, and refit it when the number of stacks changes.

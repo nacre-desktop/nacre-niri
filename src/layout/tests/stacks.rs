@@ -1783,6 +1783,63 @@ fn the_plain_overview_shows_one_stack_and_the_others_come_in_from_the_sides() {
 }
 
 #[test]
+fn each_overview_key_shows_its_own_view_and_then_goes_back() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let output = layout.outputs().next().unwrap().clone();
+    let home = shown(&layout, "output1");
+    let other = layout.create_stack(None);
+    layout.focus_stack(&WorkspaceReference::Id(home));
+    let later = |layout: &mut Layout<TestWindow>| {
+        let now = layout.clock.now_unadjusted();
+        settle(layout, now.as_secs() + 5);
+    };
+    later(&mut layout);
+    let plain = layout.options.overview.zoom;
+    let view = |layout: &mut Layout<TestWindow>| {
+        later(layout);
+        layout.verify_invariants();
+        assert_eq!(layout.stacks_view_is_shown(), layout.stacks_view_is_open());
+        match (layout.is_overview_open(), layout.stacks_view_is_open()) {
+            (false, _) => "workspace",
+            (true, false) => "overview",
+            (true, true) => "stacks",
+        }
+    };
+
+    layout.toggle_overview();
+    assert_eq!(view(&mut layout), "overview");
+    layout.toggle_stacks_view();
+    assert_eq!(view(&mut layout), "stacks");
+
+    // The plain overview is the one of the stack in the middle. Nothing jumps on the way.
+    layout.focus_stack(&WorkspaceReference::Id(other));
+    later(&mut layout);
+    let before = (layout.overview_zoom(), columns_on(&layout, &output));
+    layout.toggle_overview();
+    assert_eq!(
+        before,
+        (layout.overview_zoom(), columns_on(&layout, &output))
+    );
+    assert_eq!(view(&mut layout), "overview");
+    assert_eq!(shown(&layout, "output1"), other);
+    assert!((layout.overview_zoom() - plain).abs() < 0.001);
+    layout.toggle_overview();
+    assert_eq!(view(&mut layout), "workspace");
+
+    for back in [
+        Layout::toggle_stacks_view,
+        Layout::cancel_stacks_view,
+        |layout: &mut Layout<TestWindow>| assert!(layout.close_overview()),
+    ] {
+        layout.toggle_stacks_view();
+        assert_eq!(view(&mut layout), "stacks");
+        back(&mut layout);
+        assert_eq!(view(&mut layout), "workspace");
+    }
+}
+
+#[test]
 fn the_plain_overview_opens_while_the_stacks_view_closes() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
@@ -1802,7 +1859,7 @@ fn the_plain_overview_opens_while_the_stacks_view_closes() {
         assert!(layout.stacks_view_is_open());
         let all = layout.overview_zoom();
         assert!(all < plain);
-        layout.toggle_overview();
+        layout.close_overview();
         advance(&mut layout, 40);
         assert!(layout.stacks_view_is_shown());
 
@@ -1821,7 +1878,7 @@ fn the_plain_overview_opens_while_the_stacks_view_closes() {
             advance(&mut layout, 5000);
             assert!(layout.stacks_view_is_open());
             assert!((layout.overview_zoom() - all).abs() < 0.001);
-            layout.toggle_overview();
+            layout.close_overview();
             advance(&mut layout, 40);
             layout.overview_gesture_begin();
             assert!(!layout.stacks_view_is_open());
@@ -1868,11 +1925,14 @@ fn the_plain_overview_keeps_its_zoom_and_can_zoom_out_to_the_stacks() {
     settle(&mut layout, 15);
     assert!(layout.overview_zoom() < three);
 
-    layout.toggle_overview();
-    settle(&mut layout, 20);
-    layout.toggle_overview();
-    settle(&mut layout, 25);
-    assert!((layout.overview_zoom() - normal).abs() < 0.001);
+    // Back to the plain one, directly and after closing it.
+    for seconds in [20, 30] {
+        layout.toggle_overview();
+        settle(&mut layout, seconds);
+        assert!((layout.overview_zoom() - normal).abs() < 0.001);
+        layout.close_overview();
+        settle(&mut layout, seconds + 5);
+    }
 }
 
 #[test]
