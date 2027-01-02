@@ -39,8 +39,9 @@ const SCRATCHPAD_COLUMN_ID: u64 = u64::MAX;
 #[derive(Debug, Default)]
 pub(super) struct Overview {
     labels: RefCell<HashMap<(u64, String, u64), TextureBuffer<GlesTexture>>>,
-    /// The four sides of the line around each workspace in the view of all stacks.
-    outlines: RefCell<HashMap<(Output, WorkspaceId), [SolidColorBuffer; 4]>>,
+    /// The four sides of the line around each workspace in the overview. One that is
+    /// drawn twice has a line for each.
+    outlines: RefCell<HashMap<(Output, WorkspaceId, bool), [SolidColorBuffer; 4]>>,
     preview_geometry: RefCell<HashMap<Vec<u64>, Vec<PreviewGeometry>>>,
     prepared_revisions: RefCell<HashMap<WorkspaceId, u64>>,
     textures: RefCell<Vec<PreviewTexture>>,
@@ -88,6 +89,7 @@ struct PreviewGeometry {
     is_scratchpad: bool,
     geometry: Rectangle<f64, Logical>,
     zoom: f64,
+    copy: bool,
 }
 
 niri_render_elements! {
@@ -117,6 +119,7 @@ struct TextureKey {
     context: ContextId<GlesTexture>,
     target: RenderTarget,
     workspace: WorkspaceId,
+    copy: bool,
     revision: u64,
     scale: f64,
     location: Point<f64, Logical>,
@@ -353,6 +356,8 @@ pub(super) struct Preview<'a, W: LayoutElement> {
     pub(super) geometry: Rectangle<f64, Logical>,
     pub(super) zoom: f64,
     pub(super) is_scratchpad: bool,
+    /// See [`ColumnGeometry::copy`].
+    pub(super) copy: bool,
 }
 
 impl<W: LayoutElement> Layout<W> {
@@ -552,10 +557,9 @@ impl<W: LayoutElement> Layout<W> {
             .borrow()
             .get(output)
             .and_then(|hits| {
-                let (_, area) = hits
-                    .iter()
-                    .find(|(hit, _)| *hit == StacksHit::Name(rename.stack))?;
-                area.contains(pos).then_some(*area)
+                let name = StacksHit::Name(rename.stack);
+                let names = hits.iter().filter(|(hit, _)| *hit == name);
+                names.map(|(_, area)| *area).find(|area| area.contains(pos))
             });
         let Some(area) = area else {
             return false;
@@ -826,6 +830,7 @@ impl<W: LayoutElement> Layout<W> {
             geometry,
             zoom,
             is_scratchpad: true,
+            copy: false,
         })
     }
 
@@ -1029,10 +1034,14 @@ impl<W: LayoutElement> Layout<W> {
             let (offset, turning) = self.monitor_for_output(output).map_or((0., false), |m| {
                 (m.stack_switch_offset_x, m.stack_switch_active)
             });
-            // An even number has one stack opposite the shown one, at rest drawn on one side only.
-            // Drawing it on both is worth it only for a turn that keeps going.
+            // Of two stacks, the other one is on both sides: it is the next and the previous one.
+            // Any other even number also has one stack opposite the shown one, but at rest it is
+            // drawn on one side, and on both only for a turn that keeps going.
+            let pair = columns.len() == 2 && columns.iter().all(|c| c.id != SCRATCHPAD_COLUMN_ID);
             let held = self.stack_switch.as_ref().is_some_and(|t| t.held);
-            let copies = if !turning {
+            let copies = if pair {
+                Some(size.w / 2.)
+            } else if !turning {
                 None
             } else if columns.len() % 2 == 1 {
                 Some((full_turn(&columns) + COLUMN_GAP) / 2. - 1.)
@@ -1057,6 +1066,33 @@ impl<W: LayoutElement> Layout<W> {
             }
         }
         columns
+    }
+
+    /// Windows that are on no output but can be seen in a preview. Of several outputs that show a
+    /// workspace, only the first counts, so that its windows draw at the rate of one.
+    pub fn preview_windows_mut(&mut self, output: &Output) -> impl Iterator<Item = &mut W> + '_ {
+        let mut shown = HashSet::new();
+        if self.overview_progress.is_some() {
+            let visible = |output: &Output| -> HashSet<WorkspaceId> {
+                let area = Rectangle::from_size(output_size(output));
+                self.stack_previews(output)
+                    .into_iter()
+                    .filter(|preview| preview.geometry.overlaps(area))
+                    .map(|preview| preview.workspace.id())
+                    .collect()
+            };
+            shown = visible(output);
+            for other in self.outputs().take_while(|other| *other != output) {
+                let earlier = visible(other);
+                shown.retain(|id| !earlier.contains(id));
+            }
+        }
+        self.stacks
+            .iter_mut()
+            .flat_map(|stack| stack.workspaces.iter_mut())
+            .chain([&mut self.scratchpad])
+            .filter(move |workspace| shown.contains(&workspace.id()))
+            .flat_map(|workspace| workspace.windows_mut())
     }
 
     #[cfg(test)]
@@ -1182,6 +1218,7 @@ impl<W: LayoutElement> Layout<W> {
                         stack: column.id,
                         workspace: workspace.id(),
                         is_scratchpad: column.id == SCRATCHPAD_COLUMN_ID,
+                        copy: column.copy,
                         geometry: Rectangle::new(
                             (
                                 column.bounds.loc.x + (column.bounds.size.w - sizes[idx].w) / 2.,
@@ -1216,6 +1253,7 @@ impl<W: LayoutElement> Layout<W> {
                     geometry: geometry.geometry,
                     zoom: geometry.zoom,
                     is_scratchpad: geometry.is_scratchpad,
+                    copy: geometry.copy,
                 });
             }
         }
@@ -1578,9 +1616,11 @@ impl<W: LayoutElement> Layout<W> {
                     }
                     None => (self.stack_label(stack.id), PillStyle::Plain),
                 };
+                // Two drawings of a name are two elements, which need an id each.
+                let id = stack.id | u64::from(column.copy) << 62;
                 if let Some(pill) = self.stack_overview.pill(
                     ctx.renderer,
-                    stack.id,
+                    id,
                     &name,
                     scale,
                     column.bounds.size.w,
@@ -1648,7 +1688,9 @@ impl<W: LayoutElement> Layout<W> {
             .hits
             .borrow_mut()
             .insert(output.clone(), hits);
-        if stacks_view {
+        // The same lines in the plain overview and in the view of all stacks.
+        {
+            let colors = PillColors::new(&self.options.layout);
             let on_screen = |area: &Rectangle<f64, Logical>| {
                 area.overlaps(Rectangle::from_size(output_size(output)))
             };
@@ -1656,13 +1698,13 @@ impl<W: LayoutElement> Layout<W> {
                 Color32F::from([r as f32 * a, g as f32 * a, b as f32 * a, a])
             };
             let mut drawn = HashSet::new();
-            let mut outline = |workspace: &Workspace<W>, loc, zoom: f64, color| {
+            let mut outline = |workspace: &Workspace<W>, copy, loc, zoom: f64, color| {
                 // The size it is drawn at; the space kept for it is rounded up.
                 let area = Rectangle::new(loc, workspace.view_size().upscale(zoom));
                 if on_screen(&area) {
-                    drawn.insert(workspace.id());
-                    self.stack_overview
-                        .outline(output, workspace.id(), area, color, alpha, push);
+                    drawn.insert((workspace.id(), copy));
+                    let key = (output.clone(), workspace.id(), copy);
+                    self.stack_overview.outline(key, area, color, alpha, push);
                 }
             };
             // The accent for the shown stack, strongest around the workspace it would open.
@@ -1671,17 +1713,29 @@ impl<W: LayoutElement> Layout<W> {
                 let zoom = monitor.overview_zoom();
                 for (workspace, area) in monitor.workspaces_with_render_geo() {
                     let strength = if workspace.id() == current { 1. } else { 0.5 };
-                    outline(workspace, area.loc, zoom, color(colors.accent, strength));
+                    outline(
+                        workspace,
+                        false,
+                        area.loc,
+                        zoom,
+                        color(colors.accent, strength),
+                    );
                 }
             }
             for preview in &previews {
                 let faint = color(colors.light, 0.3);
-                outline(preview.workspace, preview.geometry.loc, preview.zoom, faint);
+                outline(
+                    preview.workspace,
+                    preview.copy,
+                    preview.geometry.loc,
+                    preview.zoom,
+                    faint,
+                );
             }
             self.stack_overview
                 .outlines
                 .borrow_mut()
-                .retain(|(other, id), _| other != output || drawn.contains(id));
+                .retain(|(other, id, copy), _| other != output || drawn.contains(&(*id, *copy)));
         }
         // The stack currently shown on this output uses the monitor's normal render path so
         // its windows, workspace layers, shadows, hover behavior, and animation share one
@@ -1764,7 +1818,7 @@ impl<W: LayoutElement> Layout<W> {
             Some(name) if !is_default_stack_name(name) => name,
             _ => "Stack",
         };
-        format!("{}{NUMBER_GAP}{name}", index + 1)
+        format!("{} {name}", index + 1)
     }
 
     fn render_stack_drop_hint<R: NiriRenderer>(
@@ -1865,8 +1919,8 @@ fn caret_at(text: &str, x: f64) -> Option<usize> {
 /// Nacre's font, then the system's.
 const LABEL_FONT: &str = "Commissioner, IBM Plex Sans, sans 15";
 
-/// Between a stack's number and its name, and a key and what it does.
-const NUMBER_GAP: char = '\u{2002}';
+/// Between a key and what it does.
+const KEY_GAP: char = '\u{2002}';
 
 /// "Stack 2", also typed as "stack2".
 pub(super) fn is_default_stack_name(name: &str) -> bool {
@@ -2083,6 +2137,7 @@ impl Overview {
             context: ctx.renderer.context_id(),
             target: ctx.target,
             workspace: preview.workspace.id(),
+            copy: preview.copy,
             revision: preview.workspace.overview_revision(),
             scale: output.current_scale().fractional_scale(),
             location: preview.geometry.loc,
@@ -2140,10 +2195,11 @@ impl Overview {
         textures.retain(|entry| {
             !(entry.key.output == key.output
                 && entry.key.target == key.target
-                && entry.key.workspace == key.workspace)
+                && entry.key.workspace == key.workspace
+                && entry.key.copy == key.copy)
         });
-        // One entry per live output/target/workspace. Clearing by entry count would thrash
-        // every steady frame when many small hidden previews are visible.
+        // One entry per live output/target/workspace and drawing of it. Clearing by entry count
+        // would thrash every steady frame when many small hidden previews are visible.
         textures.push(PreviewTexture {
             key,
             buffer: buffer.clone(),
@@ -2202,7 +2258,7 @@ impl Overview {
             .retain(|id, _| workspaces.contains(id));
         self.outlines
             .borrow_mut()
-            .retain(|(output, _), _| outputs.contains(output));
+            .retain(|(output, _, _), _| outputs.contains(output));
         self.textures.borrow_mut().retain(|entry| {
             workspaces.contains(&entry.key.workspace) && outputs.contains(&entry.key.output)
         });
@@ -2215,14 +2271,13 @@ impl Overview {
     /// same wallpaper.
     fn outline<R: NiriRenderer>(
         &self,
-        output: &Output,
-        workspace: WorkspaceId,
+        key: (Output, WorkspaceId, bool),
         area: Rectangle<f64, Logical>,
         color: Color32F,
         alpha: f32,
         push: &mut dyn FnMut(StackOverviewRenderElement<R>),
     ) {
-        let scale = output.current_scale().fractional_scale();
+        let scale = key.0.current_scale().fractional_scale();
         let line = (1.5 * scale).round().max(1.) / scale;
         let area = area
             .to_physical_precise_round::<f64, i32>(scale)
@@ -2236,7 +2291,7 @@ impl Overview {
             (x + w, y, line, h),
         ];
         let mut outlines = self.outlines.borrow_mut();
-        let buffers = outlines.entry((output.clone(), workspace)).or_default();
+        let buffers = outlines.entry(key).or_default();
         for (buffer, (x, y, w, h)) in buffers.iter_mut().zip(sides) {
             buffer.update((w, h), color);
             push(
@@ -2277,21 +2332,15 @@ impl Overview {
                 layout.set_font_description(Some(&font));
                 layout.set_single_paragraph_mode(true);
                 layout.set_text(text);
-                // The number or key before the gap stands apart from the name.
+                // The key before the gap stands apart from what it does.
                 let typing = matches!(style, PillStyle::Edit(_) | PillStyle::EditSelected);
-                if let Some(end) = text.find(NUMBER_GAP).filter(|_| !typing) {
+                if let Some(end) = text.find(KEY_GAP).filter(|_| !typing) {
                     let attributes = pango::AttrList::new();
-                    let mut add = |mut attribute: pango::Attribute| {
-                        attribute.set_start_index(0);
-                        attribute.set_end_index(end as u32);
-                        attributes.insert(attribute);
-                    };
-                    if style == PillStyle::Plain {
-                        let [r, g, b] = colors.accent_text.map(|c| (c * 65535.).round() as u16);
-                        add(pango::AttrColor::new_foreground(r, g, b).into());
-                    } else {
-                        add(pango::AttrInt::new_foreground_alpha(u16::MAX / 10 * 7).into());
-                    }
+                    let [r, g, b] = colors.accent_text.map(|c| (c * 65535.).round() as u16);
+                    let mut color = pango::AttrColor::new_foreground(r, g, b);
+                    color.set_start_index(0);
+                    color.set_end_index(end as u32);
+                    attributes.insert(color);
                     layout.set_attributes(Some(&attributes));
                 }
                 if layout.pixel_size().0 > max_text {
@@ -2448,7 +2497,8 @@ impl Overview {
 pub(super) struct ColumnGeometry {
     pub id: u64,
     pub bounds: Rectangle<f64, Logical>,
-    /// A second drawing of a stack that is going round the back, on the other side of the view.
+    /// A second drawing of a stack on the other side of the view: one that is going round the
+    /// back, or the only other one.
     pub copy: bool,
 }
 
@@ -2507,7 +2557,9 @@ fn wrap_columns(
         let x = |distance: f64| round_logical_in_physical(scale, middle + distance - width / 2.);
         column.bounds.loc.x = x(distance);
         let other = distance - turn.copysign(distance);
-        if copies.is_some_and(|reach| other.abs() < reach + width / 2.) {
+        // At rest, rounding must not put a copy of the shown one right outside the view.
+        let centered = column.id == active && offset == 0.;
+        if !centered && copies.is_some_and(|reach| other.abs() < reach + width / 2.) {
             let mut copy = *column;
             copy.copy = true;
             copy.bounds.loc.x = x(other);

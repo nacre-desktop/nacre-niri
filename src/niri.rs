@@ -5848,6 +5848,24 @@ impl Niri {
         let state = self.output_state.get(output).unwrap();
         let sequence = state.frame_callback_sequence;
 
+        let not_sent_yet = |states: &SurfaceData| {
+            let frame_throttling_state = states
+                .data_map
+                .get_or_insert(SurfaceFrameThrottlingState::default);
+            let mut last_sent_at = frame_throttling_state.last_sent_at.borrow_mut();
+
+            // If we already sent a frame callback to this surface this output refresh
+            // cycle, don't send one again to prevent empty-damage commit busy loops.
+            if let Some((last_output, last_sequence)) = &*last_sent_at {
+                if last_output == output && *last_sequence == sequence {
+                    return None;
+                }
+            }
+
+            *last_sent_at = Some((output.clone(), sequence));
+            Some(output.clone())
+        };
+
         let should_send = |surface: &WlSurface, states: &SurfaceData| {
             // Do the standard primary scanout output check. For pointer surfaces it deduplicates
             // the frame callbacks across potentially multiple outputs, and for regular windows and
@@ -5858,30 +5876,21 @@ impl Niri {
             }
 
             // Next, check the throttling status.
-            let frame_throttling_state = states
-                .data_map
-                .get_or_insert(SurfaceFrameThrottlingState::default);
-            let mut last_sent_at = frame_throttling_state.last_sent_at.borrow_mut();
-
-            let mut send = true;
-
-            // If we already sent a frame callback to this surface this output refresh
-            // cycle, don't send one again to prevent empty-damage commit busy loops.
-            if let Some((last_output, last_sequence)) = &*last_sent_at {
-                if last_output == output && *last_sequence == sequence {
-                    send = false;
-                }
-            }
-
-            if send {
-                *last_sent_at = Some((output.clone(), sequence));
-                Some(output.clone())
-            } else {
-                None
-            }
+            not_sent_yet(states)
         };
 
         let frame_callback_time = get_monotonic_time();
+
+        // Previews of hidden stacks are drawn from a texture, so their surfaces have no primary
+        // scanout output, but a video in one has to keep playing.
+        for mapped in self.layout.preview_windows_mut(output) {
+            mapped.send_frame(
+                output,
+                frame_callback_time,
+                FRAME_CALLBACK_THROTTLE,
+                |_, states| not_sent_yet(states),
+            );
+        }
 
         for mapped in self.layout.windows_for_output_mut(output) {
             mapped.send_frame(

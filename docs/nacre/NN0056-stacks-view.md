@@ -13,9 +13,13 @@ Holding a key turns the stacks by one about every 170 ms (or at the keyboard's r
 when that is slower) with a softer spring, so that the turn doesn't stop at each stack.
 
 With an odd number of stacks, one that goes round the back leaves at one edge while it comes
-in at the other. With an even number, the one just left stays on the side it moved to, and
+in at the other. Of two stacks, the other one is shown on both sides, as it is both the next and
+the previous one. With four or more of an even number, the one just left stays on the side it moved to, and
 only a held key draws the opposite stack on both sides. Previews never get smaller than 18 % of
 the output, so from six stacks on the outer ones come into view by rotating.
+
+Windows in a visible preview draw at full speed, so a video in a hidden stack keeps playing.
+The plain overview has the same line around each workspace as this view.
 
 Keys in this view. Those at the bottom of it can be clicked too:
 
