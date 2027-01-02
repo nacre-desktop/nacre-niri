@@ -4884,6 +4884,9 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn overview_gesture_begin(&mut self) {
+        if !self.overview_open {
+            self.leave_stacks_view();
+        }
         self.overview_open = true;
 
         let value = self.overview_progress.take().map_or(0., |p| p.value());
@@ -5801,6 +5804,14 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn toggle_overview(&mut self) {
+        if !self.overview_open {
+            // Still closing, it would come back in place of the plain overview.
+            self.leave_stacks_view();
+        }
+        self.toggle_overview_or_stacks_view();
+    }
+
+    fn toggle_overview_or_stacks_view(&mut self) {
         self.overview_open = !self.overview_open;
         if self.overview_open {
             self.stack_overview.clear();

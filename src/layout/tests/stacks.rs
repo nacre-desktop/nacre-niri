@@ -1783,6 +1783,68 @@ fn the_plain_overview_shows_one_stack_and_the_others_come_in_from_the_sides() {
 }
 
 #[test]
+fn the_plain_overview_opens_while_the_stacks_view_closes() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let output = layout.outputs().next().unwrap().clone();
+    for _ in 0..2 {
+        layout.create_stack(None);
+    }
+    let advance = |layout: &mut Layout<TestWindow>, ms| {
+        let now = layout.clock.now_unadjusted() + Duration::from_millis(ms);
+        layout.clock.set_unadjusted(now);
+        layout.advance_animations();
+    };
+    let plain = layout.options.overview.zoom;
+    for quickly in [false, true] {
+        layout.toggle_stacks_view();
+        advance(&mut layout, 5000);
+        assert!(layout.stacks_view_is_open());
+        let all = layout.overview_zoom();
+        assert!(all < plain);
+        layout.toggle_overview();
+        advance(&mut layout, 40);
+        assert!(layout.stacks_view_is_shown());
+
+        // Nothing jumps when it opens again, and it ends as if the other view had never been there.
+        let before = (layout.overview_zoom(), columns_on(&layout, &output));
+        layout.toggle_overview();
+        assert!(layout.is_overview_open() && !layout.stacks_view_is_open());
+        let after = (layout.overview_zoom(), columns_on(&layout, &output));
+        assert!((before.0 - after.0).abs() < 0.001);
+        assert_eq!(before.1, after.1);
+        layout.verify_invariants();
+        if quickly {
+            // The view of all stacks can come back on the way, too.
+            advance(&mut layout, 40);
+            layout.toggle_stacks_view();
+            advance(&mut layout, 5000);
+            assert!(layout.stacks_view_is_open());
+            assert!((layout.overview_zoom() - all).abs() < 0.001);
+            layout.toggle_overview();
+            advance(&mut layout, 40);
+            layout.overview_gesture_begin();
+            assert!(!layout.stacks_view_is_open());
+            layout.overview_gesture_end();
+        } else {
+            advance(&mut layout, 5000);
+            assert!(!layout.stacks_view_is_shown());
+            assert!((layout.overview_zoom() - plain).abs() < 0.001);
+            assert_eq!(columns_on(&layout, &output).len(), 1);
+            assert!(!layout.are_animations_ongoing(None));
+            layout.toggle_overview();
+        }
+        advance(&mut layout, 5000);
+        if layout.is_overview_open() {
+            layout.toggle_overview();
+            advance(&mut layout, 5000);
+        }
+        assert!(!layout.stacks_view_is_shown());
+        layout.verify_invariants();
+    }
+}
+
+#[test]
 fn the_plain_overview_keeps_its_zoom_and_can_zoom_out_to_the_stacks() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);

@@ -150,6 +150,8 @@ pub(super) struct StacksView {
     /// How far the other stacks still are outside their place, from 1 to 0. They come in from the
     /// sides when the plain overview, which has only the shown stack, zooms out to this view.
     arrival: Animation,
+    /// Turning into the plain overview, which was opened while this view was closing.
+    leaving: bool,
     /// The stack shown when the view opened; cancelling returns to it.
     origin: Option<u64>,
     /// Which side a stack exactly opposite the shown one is drawn on. It follows the last
@@ -395,7 +397,7 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn stacks_view_is_open(&self) -> bool {
-        self.stacks_view.is_some() && self.overview_open
+        self.overview_open && self.stacks_view.as_ref().is_some_and(|view| !view.leaving)
     }
 
     /// Whether the overview draws all stacks, also while it closes.
@@ -429,16 +431,16 @@ impl<W: LayoutElement> Layout<W> {
         }
         self.update_hidden_stack_sizes();
         let to = self.stacks_zoom_target();
-        let from = match (self.stacks_zoom(), &self.overview_progress) {
-            (Some(zoom), _) => zoom,
-            (None, Some(_)) => self.options.overview.zoom.clamp(0.0001, 0.75),
-            (None, None) => to,
+        let (from, arrival) = match (&self.stacks_view, &self.overview_progress) {
+            (Some(view), _) => (view.zoom.value(), view.arrival.value().max(0.)),
+            (None, Some(_)) => (self.plain_overview_zoom(), 1.),
+            (None, None) => (to, 0.),
         };
-        let from_plain = self.stacks_view.is_none() && self.overview_progress.is_some();
         self.stacks_view = Some(StacksView {
             zoom: self.animate_stacks_zoom(from, to),
             zoom_to: to,
-            arrival: self.animate_stacks_zoom(if from_plain { 1. } else { 0. }, 0.),
+            arrival: self.animate_stacks_zoom(arrival, 0.),
+            leaving: false,
             origin: self.active_monitor_ref().and_then(|m| m.stack_id),
             opposite_left: false,
             held: false,
@@ -449,8 +451,33 @@ impl<W: LayoutElement> Layout<W> {
             self.stack_overview.clear();
             self.set_monitors_overview_state();
         } else {
-            self.toggle_overview();
+            self.toggle_overview_or_stacks_view();
         }
+    }
+
+    fn plain_overview_zoom(&self) -> f64 {
+        self.options.overview.zoom.clamp(0.0001, 0.75)
+    }
+
+    /// Turn the view into the plain overview: the other stacks go out at the sides.
+    pub(super) fn leave_stacks_view(&mut self) {
+        let Some(view) = &self.stacks_view else {
+            return;
+        };
+        let zoom_to = self.plain_overview_zoom();
+        let zoom = self.animate_stacks_zoom(view.zoom.value(), zoom_to);
+        let arrival = self.animate_stacks_zoom(view.arrival.value().max(0.), 1.);
+        self.stacks_view = Some(StacksView {
+            zoom,
+            zoom_to,
+            arrival,
+            leaving: true,
+            origin: None,
+            opposite_left: view.opposite_left,
+            held: false,
+            drag: None,
+            rename: None,
+        });
     }
 
     /// Close the view of all stacks on the stack it was opened from.
@@ -466,11 +493,15 @@ impl<W: LayoutElement> Layout<W> {
 
     /// Drop the view once the overview has closed, and refit it when the number of stacks changes.
     pub(super) fn advance_stacks_view(&mut self) {
-        if self.stacks_view.is_none() {
+        let Some(view) = &self.stacks_view else {
+            return;
+        };
+        let left = view.leaving && !view.is_animating();
+        if self.overview_progress.is_none() || left {
+            self.stacks_view = None;
             return;
         }
-        if self.overview_progress.is_none() {
-            self.stacks_view = None;
+        if view.leaving {
             return;
         }
         let to = self.stacks_zoom_target();
@@ -1546,6 +1577,9 @@ impl<W: LayoutElement> Layout<W> {
             .overview_progress
             .as_ref()
             .map_or(1., |progress| progress.value().clamp(0., 1.)) as f32;
+        // The plain overview has no names and buttons: they fade on the way from and to it.
+        let arrival = self.stacks_view.as_ref().map(|v| v.arrival.value());
+        let label_alpha = alpha * (1. - arrival.unwrap_or(0.).clamp(0., 1.)) as f32;
         let shown_top = self
             .monitor_for_output(output)
             .and_then(|monitor| monitor.workspaces_render_geo().next())
@@ -1583,7 +1617,7 @@ impl<W: LayoutElement> Layout<W> {
                 self.stack_place(drag.stack),
                 &colors,
             ) {
-                push(place_pill(pill, scale, drag.pos, alpha).0.into());
+                push(place_pill(pill, scale, drag.pos, label_alpha).0.into());
             }
         }
         if stacks_view {
@@ -1620,7 +1654,7 @@ impl<W: LayoutElement> Layout<W> {
             for (control, pill) in buttons {
                 let center = Point::from((x + width(&pill) / 2., size.h - 40.));
                 x += width(&pill) + GAP;
-                let (elem, area) = place_pill(pill, scale, center, alpha);
+                let (elem, area) = place_pill(pill, scale, center, label_alpha);
                 hits.push((StacksHit::Control(control), area));
                 push(elem.into());
             }
@@ -1658,7 +1692,7 @@ impl<W: LayoutElement> Layout<W> {
                     self.stack_place(stack.id),
                     &colors,
                 ) {
-                    let (elem, area) = place_pill(pill, scale, name_center(column), alpha);
+                    let (elem, area) = place_pill(pill, scale, name_center(column), label_alpha);
                     hits.push((StacksHit::Name(stack.id), area));
                     push(elem.into());
                 }
@@ -1697,7 +1731,7 @@ impl<W: LayoutElement> Layout<W> {
                         None,
                         &PillColors::new(&self.options.layout),
                     )
-                    .map(|pill| place_pill(pill, scale, name_center(column), alpha).0)
+                    .map(|pill| place_pill(pill, scale, name_center(column), label_alpha).0)
             } else {
                 self.stack_overview.label(
                     ctx.renderer,

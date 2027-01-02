@@ -4,7 +4,8 @@
 fits next to the shown one. `toggle-overview` keeps its own
 zoom and shows only the current stack: other stacks and the scratchpad are drawn in the stacks view
 alone. Used while the overview is open, the action zooms out from there without a jump, and
-the other stacks come in from the sides.
+the other stacks come in from the sides. `toggle-overview` always opens the plain overview: when it is
+used again while this view closes, the other stacks go out at the sides.
 
 The shown stack stays in the middle, the next ones are to its right and the previous ones
 to its left. A switch slides by one preview instead of a whole output. Steps in quick
