@@ -205,7 +205,7 @@ fn monitor_actions_survive_hotplug_zero_outputs_and_disabled_stacks() {
 fn monitor_exchange_keeps_unequal_indices_and_rebinds_different_output_scales() {
     let mut layout = layout(true, false);
     populate(&mut layout, 1);
-    layout.switch_workspace_down();
+    layout.switch_workspace_down(true);
     Op::AddWindow {
         params: TestWindowParams::new(2),
     }
@@ -267,7 +267,7 @@ fn explicit_workspace_set_moves_survive_reload_and_destination_hotplug() {
             for (name, destination) in [("set1", "output2"), ("set2", "output1")] {
                 let workspace = WorkspaceConfig {
                     name: WorkspaceName(name.into()),
-                    open_on_output: Some(destination.into()),
+                    open_on_output: vec![destination.into()],
                     layout: None,
                 };
                 layout.ensure_named_workspace(&workspace);

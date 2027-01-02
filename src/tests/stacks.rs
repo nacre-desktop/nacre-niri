@@ -257,19 +257,59 @@ fn dispatched_workspace_mru_overview_and_screenshot_actions_tolerate_stacks() {
 
     use niri_config::Action;
     let state = fixture.niri_state();
-    state.do_action(Action::OpenOverview, false);
+    state.do_action(
+        Action::OpenOverview,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(state.niri.layout.is_overview_open());
-    state.do_action(Action::CloseOverview, false);
+    state.do_action(
+        Action::CloseOverview,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!state.niri.layout.is_overview_open());
-    state.do_action(Action::FocusStackPrevious, false);
-    state.do_action(Action::FocusStackNext, false);
-    state.do_action(Action::MoveWindowToStackPrevious, false);
-    state.do_action(Action::MoveWindowToStackNext, false);
-    state.do_action(Action::ScreenshotScreen(false, false, None), false);
-    state.do_action(Action::ScreenshotWindow(false, false, None), false);
-    state.do_action(Action::Screenshot(true, None), false);
+    state.do_action(
+        Action::FocusStackPrevious,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    state.do_action(
+        Action::FocusStackNext,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    state.do_action(
+        Action::MoveWindowToStackPrevious,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    state.do_action(
+        Action::MoveWindowToStackNext,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    state.do_action(
+        Action::ScreenshotScreen(false, false, false, None),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    state.do_action(
+        Action::ScreenshotWindow(false, false, false, None),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    state.do_action(
+        Action::Screenshot(true, false, None),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!state.niri.screenshot_ui.is_open());
-    state.do_action(Action::CancelScreenshot, false);
+    state.do_action(
+        Action::CancelScreenshot,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     state.do_action(
         Action::MruAdvance {
             direction: niri_config::MruDirection::Forward,
@@ -277,8 +317,13 @@ fn dispatched_workspace_mru_overview_and_screenshot_actions_tolerate_stacks() {
             filter: None,
         },
         false,
+        smithay::backend::input::InputTime::now(),
     );
-    state.do_action(Action::MruCancel, false);
+    state.do_action(
+        Action::MruCancel,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 }
 
 struct ActionContext {
@@ -478,7 +523,9 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
         }),
         ("FocusWindow", |c| Action::FocusWindow(c.hidden_window)),
         ("FocusWindowInColumn", |_| Action::FocusWindowInColumn(1)),
-        ("FocusWindowPrevious", |_| Action::FocusWindowPrevious),
+        ("FocusWindowPrevious", |_| {
+            Action::FocusWindowPrevious(Default::default(), Default::default())
+        }),
         ("FocusColumnLeft", |_| Action::FocusColumnLeft),
         ("FocusColumnLeftUnderMouse", |_| {
             Action::FocusColumnLeftUnderMouse
@@ -528,19 +575,19 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
         ("FocusWindowBottom", |_| Action::FocusWindowBottom),
         ("FocusWindowDownOrTop", |_| Action::FocusWindowDownOrTop),
         ("FocusWindowUpOrBottom", |_| Action::FocusWindowUpOrBottom),
-        ("MoveColumnLeft", |_| Action::MoveColumnLeft),
-        ("MoveColumnRight", |_| Action::MoveColumnRight),
-        ("MoveColumnToFirst", |_| Action::MoveColumnToFirst),
-        ("MoveColumnToLast", |_| Action::MoveColumnToLast),
+        ("MoveColumnLeft", |_| Action::MoveColumnLeft(true)),
+        ("MoveColumnRight", |_| Action::MoveColumnRight(true)),
+        ("MoveColumnToFirst", |_| Action::MoveColumnToFirst(true)),
+        ("MoveColumnToLast", |_| Action::MoveColumnToLast(true)),
         ("MoveColumnLeftOrToMonitorLeft", |_| {
             Action::MoveColumnLeftOrToMonitorLeft
         }),
         ("MoveColumnRightOrToMonitorRight", |_| {
             Action::MoveColumnRightOrToMonitorRight
         }),
-        ("MoveColumnToIndex", |_| Action::MoveColumnToIndex(1)),
-        ("MoveWindowDown", |_| Action::MoveWindowDown),
-        ("MoveWindowUp", |_| Action::MoveWindowUp),
+        ("MoveColumnToIndex", |_| Action::MoveColumnToIndex(1, true)),
+        ("MoveWindowDown", |_| Action::MoveWindowDown(true)),
+        ("MoveWindowUp", |_| Action::MoveWindowUp(true)),
         ("MoveWindowDownOrToWorkspaceDown", |_| {
             Action::MoveWindowDownOrToWorkspaceDown
         }),
@@ -563,8 +610,8 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
             Action::ConsumeWindowIntoColumn
         }),
         ("ExpelWindowFromColumn", |_| Action::ExpelWindowFromColumn),
-        ("SwapWindowLeft", |_| Action::SwapWindowLeft),
-        ("SwapWindowRight", |_| Action::SwapWindowRight),
+        ("SwapWindowLeft", |_| Action::SwapWindowLeft(true)),
+        ("SwapWindowRight", |_| Action::SwapWindowRight(true)),
         ("ToggleColumnTabbedDisplay", |_| {
             Action::ToggleColumnTabbedDisplay
         }),
@@ -577,24 +624,26 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
             Action::CenterWindowById(c.detached_window)
         }),
         ("CenterVisibleColumns", |_| Action::CenterVisibleColumns),
-        ("FocusWorkspaceDown", |_| Action::FocusWorkspaceDown),
+        ("FocusWorkspaceDown", |_| Action::FocusWorkspaceDown(false)),
         ("FocusWorkspaceDownUnderMouse", |_| {
             Action::FocusWorkspaceDownUnderMouse
         }),
-        ("FocusWorkspaceUp", |_| Action::FocusWorkspaceUp),
+        ("FocusWorkspaceUp", |_| Action::FocusWorkspaceUp(false)),
         ("FocusWorkspaceUpUnderMouse", |_| {
             Action::FocusWorkspaceUpUnderMouse
         }),
         ("FocusWorkspaceId", |c| {
-            Action::FocusWorkspace(W::Id(c.hidden_workspace))
+            Action::FocusWorkspace(W::Id(c.hidden_workspace), false)
         }),
         ("FocusWorkspaceIndex", |_| {
-            Action::FocusWorkspace(W::Index(1))
+            Action::FocusWorkspace(W::Index(1), false)
         }),
         ("FocusWorkspaceName", |_| {
-            Action::FocusWorkspace(W::Name("home-workspace".into()))
+            Action::FocusWorkspace(W::Name("home-workspace".into()), false)
         }),
-        ("FocusWorkspacePrevious", |_| Action::FocusWorkspacePrevious),
+        ("FocusWorkspacePrevious", |_| {
+            Action::FocusWorkspacePrevious(false)
+        }),
         ("FocusStackNext", |_| Action::FocusStackNext),
         ("FocusStackPrevious", |_| Action::FocusStackPrevious),
         ("FocusStackId", |c| {
@@ -873,18 +922,19 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
         ("CloseOverview", |_| Action::CloseOverview),
         ("LoadConfigFile", |_| Action::LoadConfigFile(None)),
         ("ScreenshotScreen", |_| {
-            Action::ScreenshotScreen(false, false, None)
+            Action::ScreenshotScreen(false, false, false, None)
         }),
         ("ScreenshotWindow", |_| {
-            Action::ScreenshotWindow(false, false, None)
+            Action::ScreenshotWindow(false, false, false, None)
         }),
         ("ScreenshotWindowById", |c| Action::ScreenshotWindowById {
             id: c.detached_window,
             write_to_disk: false,
             show_pointer: false,
+            send_notification: false,
             path: None,
         }),
-        ("Screenshot", |_| Action::Screenshot(true, None)),
+        ("Screenshot", |_| Action::Screenshot(true, false, None)),
         ("ConfirmScreenshot", |_| Action::ConfirmScreenshot {
             write_to_disk: false,
         }),
@@ -925,9 +975,14 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
                         filter: None,
                     },
                     false,
+                    smithay::backend::input::InputTime::now(),
                 );
             }
-            fixture.niri_state().do_action(make_action(&context), false);
+            fixture.niri_state().do_action(
+                make_action(&context),
+                false,
+                smithay::backend::input::InputTime::now(),
+            );
             fixture.niri_state().refresh_and_flush_clients();
             let niri = fixture.niri();
             let ipc = niri.ipc_server.as_ref().unwrap();

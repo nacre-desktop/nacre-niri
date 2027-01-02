@@ -263,7 +263,7 @@ fn check_native_overview_raster(with_side_columns: bool) {
                 create_window(&mut fixture, client, column);
             }
             if workspace == 0 {
-                fixture.niri().layout.switch_workspace_down();
+                fixture.niri().layout.switch_workspace_down(true);
             }
         }
     }

@@ -4,18 +4,32 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Context;
+use calloop::LoopSignal;
 use futures_util::StreamExt;
-use zbus::fdo::{self, RequestNameFlags};
 use zbus::message::Header;
 use zbus::names::{OwnedUniqueName, UniqueName};
 use zbus::zvariant::NoneValue;
-use zbus::{interface, Task};
+use zbus::{fdo, interface, Task};
 
-use super::Start;
+use super::{request_name, Start};
+
+/// Whether anything inhibits idling. Changing it wakes up the event loop to apply the new value.
+#[derive(Clone)]
+struct Inhibited {
+    value: Arc<AtomicBool>,
+    event_loop: LoopSignal,
+}
+
+impl Inhibited {
+    fn set(&self, value: bool) {
+        self.value.store(value, Ordering::SeqCst);
+        self.event_loop.wakeup();
+    }
+}
 
 #[derive(Clone)]
 pub struct ScreenSaver {
-    is_inhibited: Arc<AtomicBool>,
+    is_inhibited: Inhibited,
     is_broken: Arc<AtomicBool>,
     inhibitors: Arc<Mutex<HashMap<u32, OwnedUniqueName>>>,
     counter: Arc<AtomicU32>,
@@ -52,7 +66,7 @@ impl ScreenSaver {
 
             if let Entry::Vacant(entry) = inhibitors.entry(inhibitor_key) {
                 entry.insert(name);
-                self.is_inhibited.store(true, Ordering::SeqCst);
+                self.is_inhibited.set(true);
                 let _ = cookie.insert(inhibitor_key);
                 break;
             }
@@ -68,7 +82,7 @@ impl ScreenSaver {
 
         if inhibitors.remove(&cookie).is_some() {
             if inhibitors.is_empty() {
-                self.is_inhibited.store(false, Ordering::SeqCst);
+                self.is_inhibited.set(false);
             }
 
             Ok(())
@@ -79,9 +93,12 @@ impl ScreenSaver {
 }
 
 impl ScreenSaver {
-    pub fn new(is_inhibited: Arc<AtomicBool>) -> Self {
+    pub fn new(is_inhibited: Arc<AtomicBool>, event_loop: LoopSignal) -> Self {
         Self {
-            is_inhibited,
+            is_inhibited: Inhibited {
+                value: is_inhibited,
+                event_loop,
+            },
             is_broken: Arc::new(AtomicBool::new(false)),
             inhibitors: Arc::new(Mutex::new(HashMap::new())),
             // Start from 1 because some clients don't like 0.
@@ -93,7 +110,7 @@ impl ScreenSaver {
 
 async fn monitor_disappeared_clients(
     conn: &zbus::Connection,
-    is_inhibited: Arc<AtomicBool>,
+    is_inhibited: Inhibited,
     inhibitors: Arc<Mutex<HashMap<u32, OwnedUniqueName>>>,
 ) -> anyhow::Result<()> {
     let proxy = fdo::DBusProxy::new(conn)
@@ -119,7 +136,7 @@ async fn monitor_disappeared_clients(
 
             let mut inhibitors = inhibitors.lock().unwrap();
             inhibitors.retain(|_, owner| owner != name);
-            is_inhibited.store(!inhibitors.is_empty(), Ordering::SeqCst);
+            is_inhibited.set(!inhibitors.is_empty());
         } else {
             error!("non-null new_owner should've been filtered out");
         }
@@ -129,17 +146,13 @@ async fn monitor_disappeared_clients(
 }
 
 impl Start for ScreenSaver {
-    fn start(self) -> anyhow::Result<zbus::blocking::Connection> {
+    fn start(self, monitor: bool) -> anyhow::Result<zbus::blocking::Connection> {
         let is_inhibited = self.is_inhibited.clone();
         let is_broken = self.is_broken.clone();
         let inhibitors = self.inhibitors.clone();
         let monitor_task = self.monitor_task.clone();
 
         let conn = zbus::blocking::Connection::session()?;
-        let flags = RequestNameFlags::AllowReplacement
-            | RequestNameFlags::ReplaceExisting
-            | RequestNameFlags::DoNotQueue;
-
         let org_fd_ss_registered = conn
             .object_server()
             .at("/org/freedesktop/ScreenSaver", self.clone())?;
@@ -149,7 +162,7 @@ impl Start for ScreenSaver {
             anyhow::bail!("failed to register any org.freedesktop.ScreenSaver interface")
         }
 
-        conn.request_name_with_flags("org.freedesktop.ScreenSaver", flags)?;
+        request_name(&conn, "org.freedesktop.ScreenSaver", monitor)?;
 
         let async_conn = conn.inner();
         let future = {
@@ -161,7 +174,7 @@ impl Start for ScreenSaver {
                 {
                     warn!("error monitoring org.freedesktop.ScreenSaver clients: {err:?}");
                     is_broken.store(true, Ordering::SeqCst);
-                    is_inhibited.store(false, Ordering::SeqCst);
+                    is_inhibited.set(false);
                     inhibitors.lock().unwrap().clear();
                 }
             }

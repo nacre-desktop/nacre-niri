@@ -77,7 +77,7 @@ fn restore_last_returns_to_original_workspace_and_preserves_tiling() {
     let original = layout.active_workspace().unwrap().id();
     add_window(&mut layout, 1);
     layout.move_window_to_scratchpad(Some(&1));
-    layout.switch_workspace_down();
+    layout.switch_workspace_down(true);
     add_window(&mut layout, 2);
     layout.move_window_to_scratchpad(Some(&2));
 
@@ -102,7 +102,7 @@ fn restore_current_restores_only_matching_sources_without_changing_focus() {
         add_window(&mut layout, id);
         layout.move_window_to_scratchpad(Some(&id));
     }
-    layout.switch_workspace_down();
+    layout.switch_workspace_down(true);
     layout.set_workspace_name("second".into(), None);
     add_window(&mut layout, 3);
     layout.move_window_to_scratchpad(Some(&3));
@@ -112,7 +112,7 @@ fn restore_current_restores_only_matching_sources_without_changing_focus() {
     assert!(layout.is_window_hidden(&2));
     assert!(!layout.is_window_hidden(&3));
     assert_eq!(layout.focus().map(|window| *window.id()), Some(4));
-    layout.switch_workspace_up();
+    layout.switch_workspace_up(true);
     layout.restore_current_workspace_hidden_windows();
     assert!(!layout.is_window_hidden(&1));
     assert!(!layout.is_window_hidden(&2));
@@ -129,7 +129,7 @@ fn origin_survives_scratchpad_overlay_cycle_and_restores_floating_state() {
     add_window(&mut layout, 1);
     layout.toggle_window_floating(Some(&1));
     layout.move_window_to_scratchpad(Some(&1));
-    layout.switch_workspace_down();
+    layout.switch_workspace_down(true);
     layout.toggle_scratchpad();
     layout.toggle_scratchpad();
     layout.restore_last_hidden_window();
@@ -184,7 +184,7 @@ fn restore_expired_unnamed_workspace_uses_current_workspace() {
     add_window(&mut layout, 1);
     let original = layout.active_workspace().unwrap().id();
     layout.move_window_to_scratchpad(Some(&1));
-    layout.switch_workspace_down();
+    layout.switch_workspace_down(true);
     Op::CompleteAnimations.apply(&mut layout);
     // Empty dynamic workspaces may be pruned while the window is hidden.
     let current = layout.active_workspace().unwrap().id();
@@ -207,7 +207,7 @@ fn pinned_window_survives_workspace_stack_and_output_switches() {
     add_window(&mut layout, 1);
     layout.toggle_window_pinned(Some(&1));
     assert!(layout.is_window_pinned(&1));
-    layout.switch_workspace_down();
+    layout.switch_workspace_down(true);
     assert!(layout
         .monitors()
         .find(|mon| mon.output_name() == "output1")
@@ -424,7 +424,7 @@ fn unpinning_into_the_last_workspace_keeps_an_empty_tail() {
     layout.toggle_window_pinned(Some(&1));
     layout.create_stack(Some("other".into()));
     add_window(&mut layout, 2);
-    layout.switch_workspace_down();
+    layout.switch_workspace_down(true);
     layout.toggle_window_pinned(Some(&1));
     assert!(layout.has_window(&1));
     assert!(!layout.is_window_pinned(&1));
@@ -594,7 +594,7 @@ fn dragging_a_pin_to_another_output_keeps_it_sticky() {
         .unwrap()
         .pinned_workspace
         .has_window(&1));
-    layout.switch_workspace_down();
+    layout.switch_workspace_down(true);
     layout.create_stack(Some("after-drag".into()));
     assert!(layout
         .monitor_for_output(&second)
@@ -681,9 +681,9 @@ fn popup_bounds_and_pointer_focus_handle_overlay_and_hidden_windows() {
     layout.move_window_to_scratchpad(Some(&2));
     add_window(&mut layout, 3);
     layout.create_stack(Some("hidden-parent".into()));
-    let _ = layout.popup_target_rect(&1);
-    let _ = layout.popup_target_rect(&2);
-    let _ = layout.popup_target_rect(&3);
+    let _ = layout.popup_target_rect(&1, false);
+    let _ = layout.popup_target_rect(&2, false);
+    let _ = layout.popup_target_rect(&3, false);
     assert!(layout.should_trigger_focus_follows_mouse_on(&1));
     assert!(!layout.should_trigger_focus_follows_mouse_on(&2));
     assert!(!layout.should_trigger_focus_follows_mouse_on(&3));

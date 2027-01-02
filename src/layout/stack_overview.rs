@@ -615,10 +615,7 @@ impl<W: LayoutElement> Layout<W> {
         let mut elements: Vec<
             HiddenSnapshotRenderElement<smithay::backend::renderer::gles::GlesRenderer>,
         > = Vec::new();
-        workspace.render_floating(ctx.r(), xray_pos, false, &mut |elem| {
-            elements.push(elem.into())
-        });
-        workspace.render_scrolling(ctx.r(), xray_pos, false, &mut |elem| {
+        workspace.render_all(ctx.r(), xray_pos, false, &mut |elem| {
             elements.push(elem.into())
         });
         elements.push(workspace.render_background().into());
@@ -747,10 +744,7 @@ impl<W: LayoutElement> Layout<W> {
             let xray_pos = XrayPos::new(preview.geometry.loc, preview.zoom);
             preview
                 .workspace
-                .render_floating(ctx.r(), xray_pos, false, &mut render);
-            preview
-                .workspace
-                .render_scrolling(ctx.r(), xray_pos, false, &mut render);
+                .render_all(ctx.r(), xray_pos, false, &mut render);
             let background = preview.workspace.render_background();
             let background =
                 RescaleRenderElement::from_element(background, (0, 0).into(), preview.zoom);
@@ -1251,6 +1245,7 @@ impl<W: LayoutElement> Layout<W> {
                     moving.width,
                     moving.is_full_width,
                     moving.is_floating,
+                    None,
                 ),
             }
         } else {
@@ -1276,6 +1271,7 @@ impl<W: LayoutElement> Layout<W> {
                     moving.width,
                     moving.is_full_width,
                     moving.is_floating,
+                    None,
                 ),
             }
             ws.refresh(false, false);
@@ -1533,10 +1529,7 @@ impl<W: LayoutElement> Layout<W> {
                 };
                 preview
                     .workspace
-                    .render_floating(ctx.r(), xray_pos, false, &mut render);
-                preview
-                    .workspace
-                    .render_scrolling(ctx.r(), xray_pos, false, &mut render);
+                    .render_all(ctx.r(), xray_pos, false, &mut render);
                 let background = preview.workspace.render_background();
                 let background =
                     RescaleRenderElement::from_element(background, (0, 0).into(), preview.zoom);
@@ -1868,12 +1861,7 @@ impl Overview {
         ctx.scale_override = Some(scale.into());
         preview
             .workspace
-            .render_floating(ctx.r(), xray_pos, false, &mut |elem| {
-                elements.push(elem.into())
-            });
-        preview
-            .workspace
-            .render_scrolling(ctx.r(), xray_pos, false, &mut |elem| {
+            .render_all(ctx.r(), xray_pos, false, &mut |elem| {
                 elements.push(elem.into())
             });
         elements.push(preview.workspace.render_background().into());

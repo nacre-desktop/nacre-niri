@@ -440,7 +440,7 @@ window-rule {{
         .map(|(idx, ws)| (idx, ws.id()))
         .unwrap();
     fixture.niri().layout.focus_output(&view_output);
-    fixture.niri().layout.switch_workspace(view_index);
+    fixture.niri().layout.switch_workspace(view_index, true);
     let anchor_client = fixture.add_client_with_xwayland_satellite(true);
     let anchor_surface = {
         let window = fixture.client(anchor_client).create_window();
@@ -456,7 +456,7 @@ window-rule {{
     fixture.double_roundtrip(anchor_client);
     let anchor_id = fixture.niri().layout.focus().unwrap().id();
     fixture.niri().layout.focus_output(&launch_output);
-    fixture.niri().layout.switch_workspace(launch_index);
+    fixture.niri().layout.switch_workspace(launch_index, true);
 
     let client_id = fixture.add_client();
     fixture.roundtrip(client_id);
@@ -491,7 +491,7 @@ window-rule {{
 
     if expire_before_map {
         fixture.niri().layout.focus_output(&view_output);
-        fixture.niri().layout.switch_workspace(view_index);
+        fixture.niri().layout.switch_workspace(view_index, true);
     }
     fixture
         .client(client_id)
@@ -507,7 +507,7 @@ window-rule {{
             .is_none());
     } else {
         fixture.niri().layout.focus_output(&view_output);
-        fixture.niri().layout.switch_workspace(view_index);
+        fixture.niri().layout.switch_workspace(view_index, true);
     }
     fixture
         .client(client_id)
@@ -569,7 +569,7 @@ window-rule {{
 
     if has_launch && open_on_workspace.is_some() && !expire_before_map {
         fixture.niri().layout.focus_output(&launch_output);
-        fixture.niri().layout.switch_workspace(launch_index);
+        fixture.niri().layout.switch_workspace(launch_index, true);
         <crate::niri::State as smithay::wayland::xdg_activation::XdgActivationHandler>::request_activation(
             fixture.niri_state(),
             activation_token,
@@ -607,7 +607,7 @@ workspace "ws-view" {
     let launch = layout.find_workspace_by_name("ws-launch").unwrap().1.id();
     let (view_index, view) = layout.find_workspace_by_name("ws-view").unwrap();
     let view = view.id();
-    fixture.niri().layout.switch_workspace(view_index);
+    fixture.niri().layout.switch_workspace(view_index, true);
     (fixture, launch, view)
 }
 
@@ -1071,7 +1071,6 @@ fn target_size() {
         });
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_target_size(
     open_fullscreen: Option<&str>,
     want_fullscreen: WantFullscreen,

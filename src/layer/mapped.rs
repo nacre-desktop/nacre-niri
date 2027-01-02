@@ -156,7 +156,6 @@ pub(crate) const REVEAL_EDGE_CACHE_LIMIT: usize = 64 * 1024 * 1024;
 struct RevealEdgeSpec {
     vertical: bool,
     far: bool,
-    origin: f32,
     length: f32,
     full_lead: f32,
     full_body: RevealRect,
@@ -312,7 +311,6 @@ fn reveal_edge_spec(reveal: &RevealDescriptor) -> Option<RevealEdgeSpec> {
         return Some(RevealEdgeSpec {
             vertical: true,
             far,
-            origin: reveal.crop.y,
             length: to.h,
             full_lead: if far { to.y + to.h } else { to.y },
             full_body: to,
@@ -335,7 +333,6 @@ fn reveal_edge_spec(reveal: &RevealDescriptor) -> Option<RevealEdgeSpec> {
         return Some(RevealEdgeSpec {
             vertical: false,
             far,
-            origin: reveal.crop.x,
             length: to.w,
             full_lead: if far { to.x + to.w } else { to.x },
             full_body: to,
@@ -651,7 +648,7 @@ fn build_sliced_reveal_pixels(
             row[stride - end_bytes..]
                 .copy_from_slice(&last.data()[y * end_bytes..(y + 1) * end_bytes]);
             let fill = pixel(&middle, mid / 2, y as u32);
-            for destination in row[end_bytes..stride - end_bytes].chunks_exact_mut(4) {
+            for destination in row[end_bytes..stride - end_bytes].as_chunks_mut::<4>().0 {
                 destination.copy_from_slice(&fill);
             }
         }
@@ -1607,7 +1604,7 @@ impl MappedLayer {
             return offset;
         }
 
-        let y = baba_is_float_offset(self.clock.now(), self.view_size.h);
+        let y = baba_is_float_offset(self.clock.now_unadjusted(), self.view_size.h);
         let y = round_logical_in_physical(self.scale, y);
         offset + Point::from((0., y))
     }
@@ -1671,6 +1668,10 @@ impl MappedLayer {
         promoted: bool,
         push: &mut dyn FnMut(LayerSurfaceRenderElement<R>),
     ) {
+        if ctx.target.should_hide(self.rules.block_out_from) {
+            return;
+        }
+
         let scale = Scale::from(self.scale);
         let alpha = if promoted {
             1.
@@ -1903,7 +1904,11 @@ impl MappedLayer {
                 // IME popups aren't affected by rules for regular popups.
                 PopupKind::InputMethod(_) => niri_config::ResolvedPopupsRules::default(),
             };
-            let alpha = alpha * popup_rules.opacity.unwrap_or(1.).clamp(0., 1.);
+            let alpha = match popup {
+                PopupKind::Xdg(_) => alpha * popup_rules.opacity.unwrap_or(1.).clamp(0., 1.),
+                // IME popups aren't affected by the layer opacity.
+                PopupKind::InputMethod(_) => 1.,
+            };
 
             let surface = popup.wl_surface();
             let popup_geo = popup.geometry();

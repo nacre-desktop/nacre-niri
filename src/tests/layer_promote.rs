@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use niri_config::{Config, WorkspaceReference};
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::input::{ButtonState, KeyState, Keycode};
+use smithay::backend::input::{ButtonState, InputTime, KeyState, Keycode};
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::{Element as _, Id, RenderElement};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
@@ -160,14 +160,14 @@ fn real_button_grab_moves_immediately_and_release_preserves_content() {
         &MotionEvent {
             location: Point::from((20., 20.)),
             serial,
-            time: 1,
+            time: InputTime::from_millis(1),
         },
     );
     pointer.button(
         state,
         &ButtonEvent {
             serial,
-            time: 1,
+            time: InputTime::from_millis(1),
             button: 0x110,
             state: ButtonState::Pressed,
         },
@@ -179,7 +179,7 @@ fn real_button_grab_moves_immediately_and_release_preserves_content() {
         &MotionEvent {
             location: Point::from((30., 25.)),
             serial: SERIAL_COUNTER.next_serial(),
-            time: 2,
+            time: InputTime::from_millis(2),
         },
     );
     proxy.promote(1, Some(&seat), serial.into(), 8., 4., 40., 30.);
@@ -199,7 +199,7 @@ fn real_button_grab_moves_immediately_and_release_preserves_content() {
         &MotionEvent {
             location: Point::from((70., 55.)),
             serial: SERIAL_COUNTER.next_serial(),
-            time: 3,
+            time: InputTime::from_millis(3),
         },
     );
     pointer.frame(state);
@@ -211,7 +211,7 @@ fn real_button_grab_moves_immediately_and_release_preserves_content() {
         state,
         &ButtonEvent {
             serial: SERIAL_COUNTER.next_serial(),
-            time: 4,
+            time: InputTime::from_millis(4),
             button: 0x110,
             state: ButtonState::Released,
         },
@@ -276,7 +276,7 @@ fn super_drag_promoted_panel_over_tile_keeps_the_panel_grab_and_cursor() {
         Keycode::new(133), // XKB Super_L, including the evdev offset.
         KeyState::Pressed,
         SERIAL_COUNTER.next_serial(),
-        1,
+        InputTime::from_millis(1),
         |_, _, _| FilterResult::Forward,
     );
     assert!(keyboard.modifier_state().logo);
@@ -936,14 +936,14 @@ fn another_client_cannot_promote_using_someone_elses_pointer_grab() {
         &MotionEvent {
             location: Point::from((20., 20.)),
             serial,
-            time: 1,
+            time: InputTime::from_millis(1),
         },
     );
     pointer.button(
         state,
         &ButtonEvent {
             serial,
-            time: 1,
+            time: InputTime::from_millis(1),
             button: 0x110,
             state: ButtonState::Pressed,
         },
@@ -1118,7 +1118,7 @@ fn close_window_targets_the_focused_promotion_instead_of_the_window_below() {
     commit(&mut f, id, &surface);
     assert_eq!(f.niri().keyboard_focus.surface(), Some(&root));
     f.niri_state()
-        .do_action(niri_config::Action::CloseWindow, false);
+        .do_action(niri_config::Action::CloseWindow, false, InputTime::now());
     f.double_roundtrip(id);
     assert!(f.client(id).layer(&surface).close_requested);
     assert!(!f.client(id).window(&window_surface).close_requested);
@@ -1275,14 +1275,14 @@ fn interactive_promotion_keeps_the_pressed_subsurface_pointer_stream() {
         &MotionEvent {
             location: Point::from((20., 20.)),
             serial,
-            time: 1,
+            time: InputTime::from_millis(1),
         },
     );
     pointer.button(
         state,
         &ButtonEvent {
             serial,
-            time: 1,
+            time: InputTime::from_millis(1),
             button: 0x110,
             state: ButtonState::Pressed,
         },
@@ -1299,14 +1299,14 @@ fn interactive_promotion_keeps_the_pressed_subsurface_pointer_stream() {
         &MotionEvent {
             location: Point::from((70., 55.)),
             serial: SERIAL_COUNTER.next_serial(),
-            time: 2,
+            time: InputTime::from_millis(2),
         },
     );
     pointer.button(
         state,
         &ButtonEvent {
             serial: SERIAL_COUNTER.next_serial(),
-            time: 3,
+            time: InputTime::from_millis(3),
             button: 0x110,
             state: ButtonState::Released,
         },

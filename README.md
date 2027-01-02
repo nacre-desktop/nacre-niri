@@ -6,7 +6,7 @@ can flip through, show on any screen, and get back exactly as they were. It is t
 the [Nacre](https://github.com/nacre-desktop/nacre) desktop and also runs without it.
 
 Lamella is a fork of [niri](https://github.com/niri-wm/niri) by Ivan Molodetskikh and its
-contributors, and most of what makes it good is their work. It is niri 26.04 plus what is listed
+contributors, and most of what makes it good is their work. It is niri 26.12 plus what is listed
 below, reads the same config format and installs beside niri. Most additions have a config switch
 that brings back niri's behaviour. (It was called nacre-niri until January 2027.)
 
@@ -98,8 +98,8 @@ lamella      compositor (niri fork): windows, workspaces, stacks, lock
 This project is a fork of [niri-wm/niri](https://github.com/niri-wm/niri),
 created by Ivan Molodetskikh. The upstream project and its contributors retain
 their attribution and credit; consult upstream niri for general project
-information and documentation. The fork branches from upstream `v26.04`
-(merge-base 8ed0da44) and merges upstream selectively; the `nacre` branch is the
+information and documentation. The fork is based on upstream `v26.12`
+and merges upstream selectively; the `nacre` branch is the
 default. General compositor bugs belong upstream. Fork-specific issues and
 changes go here; run `cargo test --all --exclude niri-visual-tests` and
 `cargo run -- validate --config resources/default-config.kdl` first (the

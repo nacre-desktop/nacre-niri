@@ -4,11 +4,12 @@
 //! crucial parts like dmabufs.
 
 use std::mem;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 use anyhow::Context as _;
 use niri_config::OutputName;
 use smithay::backend::allocator::dmabuf::Dmabuf;
+use smithay::backend::drm::DrmNode;
 use smithay::backend::egl::native::EGLSurfacelessDisplay;
 use smithay::backend::egl::{EGLContext, EGLDisplay};
 use smithay::backend::renderer::element::RenderElementStates;
@@ -43,6 +44,15 @@ impl Headless {
             error!("add_renderer: renderer must not already exist");
             return Ok(());
         }
+
+        // Keep the shared display open for the whole process: tests run in parallel, and Smithay
+        // can close it for one while it opens it for another.
+        static KEEP_DISPLAY_OPEN: Once = Once::new();
+        KEEP_DISPLAY_OPEN.call_once(|| unsafe {
+            if let Ok(display) = EGLDisplay::new(EGLSurfacelessDisplay) {
+                mem::forget(display);
+            }
+        });
 
         let mut renderer = unsafe {
             let display =
@@ -109,6 +119,7 @@ impl Headless {
                 vrr_supported: false,
                 vrr_enabled: false,
                 logical: Some(logical_output(&output)),
+                max_bpc: None,
             },
         );
 
@@ -124,6 +135,10 @@ impl Headless {
         f: impl FnOnce(&mut GlesRenderer) -> T,
     ) -> Option<T> {
         self.renderer.as_mut().map(f)
+    }
+
+    pub fn primary_render_node(&mut self) -> Option<DrmNode> {
+        None
     }
 
     pub fn render(&mut self, niri: &mut Niri, output: &Output) -> RenderResult {
@@ -142,7 +157,9 @@ impl Headless {
             RedrawState::Queued => (),
             RedrawState::WaitingForVBlank { .. } => unreachable!(),
             RedrawState::WaitingForEstimatedVBlank(_) => unreachable!(),
-            RedrawState::WaitingForEstimatedVBlankAndQueued(_) => unreachable!(),
+            RedrawState::WaitingForEstimatedVBlankAndQueued(token) => {
+                niri.event_loop.remove(token);
+            }
         }
 
         output_state.frame_callback_sequence = output_state.frame_callback_sequence.wrapping_add(1);

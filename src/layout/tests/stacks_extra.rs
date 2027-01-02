@@ -313,7 +313,7 @@ fn configured_workspaces_route_to_their_first_outputs_without_splitting_on_replu
         .into_iter()
         .map(|number| WorkspaceConfig {
             name: WorkspaceName(format!("workspace{number}")),
-            open_on_output: Some(format!("output{number}")),
+            open_on_output: vec![format!("output{number}")],
             layout: None,
         })
         .collect();

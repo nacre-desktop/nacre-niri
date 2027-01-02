@@ -1,7 +1,6 @@
 //! Native process identity and a pre-exec launch-registration handshake.
 
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -61,20 +60,15 @@ fn ancestry_with(
     result
 }
 
-pub struct LaunchGate {
-    child: UnixStream,
-    parent_fd: RawFd,
-}
+/// Tells the compositor which process belongs to a launch, and waits until it has noted it.
+pub struct LaunchGate(UnixStream);
 
 /// Install before starting the spawner. Only the compositor thread changes the registry.
 pub fn prepare_gate(event_loop: LoopHandle<'static, State>, token: String) -> Option<LaunchGate> {
     let (parent, child) = UnixStream::pair().ok()?;
     parent.set_nonblocking(true).ok()?;
-    // A concurrently launched child may inherit this process's parent endpoint.
-    // If the compositor exits before acknowledging, EOF is not guaranteed until
-    // every such child closes its inherited descriptor, so always bound the wait.
+    // A busy compositor must not hold back the launch for long.
     child.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
-    let parent_fd = parent.as_raw_fd();
     let mut bytes = [0; 4];
     let mut received = 0;
     let source = Generic::new(parent, Interest::READ, Mode::Level);
@@ -105,41 +99,15 @@ pub fn prepare_gate(event_loop: LoopHandle<'static, State>, token: String) -> Op
             Ok(PostAction::Remove)
         })
         .ok()?;
-    Some(LaunchGate { child, parent_fd })
+    Some(LaunchGate(child))
 }
 
 impl LaunchGate {
-    /// Called only in the actual grandchild, after double-fork. No allocation or locks.
-    pub unsafe fn wait_in_child(&self) {
-        // This inherited duplicate would otherwise prevent EOF on compositor exit.
-        libc::close(self.parent_fd);
-        notify_and_wait(self.child.as_raw_fd());
-    }
-}
-
-unsafe fn notify_and_wait(fd: RawFd) {
-    let bytes = (libc::getpid() as u32).to_ne_bytes();
-    let mut written = 0;
-    while written < bytes.len() {
-        let n = libc::send(
-            fd,
-            bytes[written..].as_ptr().cast(),
-            bytes.len() - written,
-            libc::MSG_NOSIGNAL,
-        );
-        if n > 0 {
-            written += n as usize;
-        } else if n == -1 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-            continue;
-        } else {
-            return;
-        }
-    }
-    let mut ack = 0u8;
-    loop {
-        let n = libc::read(fd, (&mut ack as *mut u8).cast(), 1);
-        if n != -1 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            break;
+    /// Called in the spawner thread, before the process starts its program.
+    pub fn register(&self, pid: u32) {
+        let mut socket = &self.0;
+        if socket.write_all(&pid.to_ne_bytes()).is_ok() {
+            let _ = socket.read_exact(&mut [0]);
         }
     }
 }
@@ -149,19 +117,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exec_gate_waits_for_registration_and_releases_on_compositor_disconnect() {
+    fn launch_gate_waits_for_registration_and_releases_on_compositor_disconnect() {
         for acknowledge in [true, false] {
             let (mut parent, child) = UnixStream::pair().unwrap();
             let (done, finished) = std::sync::mpsc::channel();
             let worker = std::thread::spawn(move || {
-                unsafe {
-                    notify_and_wait(child.as_raw_fd());
-                }
+                LaunchGate(child).register(42);
                 done.send(()).unwrap();
             });
             let mut pid = [0; 4];
             parent.read_exact(&mut pid).unwrap();
-            assert_eq!(u32::from_ne_bytes(pid), std::process::id());
+            assert_eq!(u32::from_ne_bytes(pid), 42);
             assert!(matches!(
                 finished.try_recv(),
                 Err(std::sync::mpsc::TryRecvError::Empty)
@@ -178,15 +144,13 @@ mod tests {
     }
 
     #[test]
-    fn exec_gate_fails_open_when_peer_stays_open_without_acknowledging() {
+    fn launch_gate_fails_open_when_the_compositor_does_not_answer() {
         let (parent, child) = UnixStream::pair().unwrap();
         child
             .set_read_timeout(Some(std::time::Duration::from_millis(30)))
             .unwrap();
         let started = std::time::Instant::now();
-        unsafe {
-            notify_and_wait(child.as_raw_fd());
-        }
+        LaunchGate(child).register(42);
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
         drop(parent);
     }

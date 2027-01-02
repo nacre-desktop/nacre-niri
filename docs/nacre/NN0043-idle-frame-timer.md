@@ -1,26 +1,23 @@
 # NN0043 — no idle wakeup from the fallback frame-callback timer
 
-Upstream niri runs a 1 Hz timer that sends frame callbacks to every surface
-regardless of visibility, throttled to one per 995 ms per surface. It exists so
-a client that requested a frame callback on a surface the redraw path will not
-reach (occluded, on an inactive workspace, unchanged) still gets one and does
-not stall. It also wakes the compositor once a second forever, even with
-nothing on screen changing.
+Upstream niri runs a timer at least once a second, forever. Hidden windows with
+an `offscreen-fps` rule get their frame callbacks from it; other hidden windows
+get none since niri 26.12. The timer also cleans up the texture cache and
+expires screencopy casts while nothing renders. So the compositor wakes up once
+a second even with nothing on screen changing.
 
-Lamella arms that timer only after a `wl_surface.commit` (the only way a
-frame callback becomes current) and keeps it ticking while commits keep coming.
-It drops after the first tick that saw no commit since the previous one: by
-then every outstanding callback was either sent by that tick, or had already
-been sent by a redraw inside the throttle window, so a callback requested
-before the previous tick cannot still be pending. Occluded clients therefore
-keep getting callbacks at the upstream rate; an idle compositor has no periodic
-wakeup left. Powering monitors back on also arms it, since ticks while they are
-off send nothing.
+Lamella arms that timer only after a `wl_surface.commit`, when window rules
+change, and when the monitors power back on. It keeps ticking while commits keep
+coming, while a window has an `offscreen-fps` rule, and while there are
+screencopy casts. It drops after the first tick without any of these, so an idle
+compositor has no periodic wakeup left. A changed rule has to arm it because a
+hidden window can wait for its callback without committing anything.
 
-Test: `src/tests/frame_callbacks.rs` (a throttled callback is delivered by the
-timer; the timer is unarmed before any commit and drops again afterwards).
+Test: `src/tests/frame_callbacks.rs` (a hidden window gets no callback and the
+timer stops; a rule that appears later still reaches it; the timer keeps running
+while the rule exists and stops when it is gone).
 
-Measured on dev-1 (headless labwc parent, nested niri, software rendering,
+Measured on niri 26.04, where the timer served every hidden surface, on dev-1 (headless labwc parent, nested niri, software rendering,
 3 runs each, identical across runs; base f12a6c56 vs this change):
 
 | Case | Base | This change |

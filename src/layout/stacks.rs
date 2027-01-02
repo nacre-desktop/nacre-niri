@@ -440,9 +440,8 @@ impl<W: LayoutElement> Layout<W> {
                     let mut assigned: Vec<Vec<Workspace<W>>> =
                         (0..outputs.len()).map(|_| Vec::new()).collect();
                     for ws in stacks.into_iter().filter(|ws| ws.has_windows_or_name()) {
-                        let idx = outputs
-                            .iter()
-                            .position(|(output, _, _)| ws.original_output.matches(output))
+                        let idx = ws
+                            .find_preferred_output(outputs.iter().map(|(output, _, _)| output))
                             .unwrap_or(primary_idx);
                         assigned[idx].push(ws);
                     }
@@ -628,7 +627,8 @@ impl<W: LayoutElement> Layout<W> {
             let mut from_monitor = Vec::new();
             for idx in (0..monitor.workspaces.len()).rev() {
                 let ws = &monitor.workspaces[idx];
-                if pending.contains(&ws.id()) && ws.original_output.matches(&output) {
+                let over = Some(&monitor.output);
+                if pending.contains(&ws.id()) && ws.prefers_output(&output, over) {
                     from_monitor.push(monitor.remove_workspace_by_idx(idx));
                 }
             }
@@ -642,7 +642,7 @@ impl<W: LayoutElement> Layout<W> {
             let mut idx = 0;
             while idx < stack.workspaces.len() {
                 let ws = &stack.workspaces[idx];
-                if pending.contains(&ws.id()) && ws.original_output.matches(&output) {
+                if pending.contains(&ws.id()) && ws.prefers_output(&output, None) {
                     arriving.push(stack.workspaces.remove(idx));
                 } else {
                     idx += 1;
@@ -746,7 +746,12 @@ impl<W: LayoutElement> Layout<W> {
         };
         let assigned: Vec<_> = self
             .stack_workspaces(id)
-            .filter(|ws| ws.original_output.matches(&output))
+            // With several outputs configured, a better one may still be connected.
+            .filter(|ws| {
+                ws.original_outputs
+                    .first()
+                    .is_some_and(|first| first.matches(&output))
+            })
             .map(|ws| ws.id())
             .collect();
         self.stack_pending_workspaces
@@ -1727,6 +1732,7 @@ impl<W: LayoutElement> Layout<W> {
                 removed.width,
                 removed.is_full_width,
                 removed.is_floating,
+                None,
             );
         } else {
             let c = self.stacks.iter_mut().find(|c| c.id == id).unwrap();
@@ -1749,6 +1755,7 @@ impl<W: LayoutElement> Layout<W> {
                 removed.width,
                 removed.is_full_width,
                 removed.is_floating,
+                None,
             );
             ws.refresh(false, false);
             if c.workspaces

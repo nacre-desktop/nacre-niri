@@ -796,7 +796,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
                     self.take_workspace_by_name(name).unwrap_or_else(|| {
                         let config = niri_config::Workspace {
                             name: niri_config::workspace::WorkspaceName(name.clone()),
-                            open_on_output: None,
+                            open_on_output: Vec::new(),
                             layout: None,
                         };
                         super::workspace::Workspace::new_with_config_no_outputs(

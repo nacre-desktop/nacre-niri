@@ -1111,7 +1111,9 @@ mod descriptor_tests {
         let (pixmap, _) = descriptor.rasterize(0., 1., (20., 4.)).unwrap();
         let alpha = pixmap
             .data()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|pixel| pixel[3])
             .collect::<Vec<_>>();
         assert!(alpha.iter().any(|&alpha| 0 < alpha && alpha < 255));
@@ -1171,7 +1173,14 @@ mod descriptor_tests {
                 opacity: 1.,
             });
             let (pixmap, _) = descriptor.rasterize(0., 1., (100., 100.)).unwrap();
-            pixmap.data().chunks_exact(4).map(|p| p[3]).max().unwrap()
+            pixmap
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[3])
+                .max()
+                .unwrap()
         };
         assert!(rim_alpha(0.7) <= 8);
         let full = rim_alpha(24.);

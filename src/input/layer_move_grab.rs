@@ -1,4 +1,5 @@
 //! Move the existing layer tree without transferring the client's pointer stream.
+use smithay::backend::input::InputTime;
 use smithay::input::pointer::{
     AxisFrame, ButtonEvent, CursorImageStatus, GestureHoldBeginEvent, GestureHoldEndEvent,
     GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
@@ -165,7 +166,7 @@ impl PointerGrab<State> for LayerMoveGrab {
                 self,
                 data,
                 SERIAL_COUNTER.next_serial(),
-                crate::utils::get_monotonic_time().as_millis() as u32,
+                InputTime::now(),
                 true,
             );
         }

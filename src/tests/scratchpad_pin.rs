@@ -46,8 +46,11 @@ fn hide_show_ipc_mru_and_unmap() {
         .as_ref()
         .unwrap()
         .subscribe_standard_events();
-    f.niri_state()
-        .do_action(Action::MoveWindowToScratchpad, false);
+    f.niri_state().do_action(
+        Action::MoveWindowToScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.double_roundtrip(client);
     assert!(snapshot(&mut f).is_hidden);
     assert!(
@@ -58,7 +61,11 @@ fn hide_show_ipc_mru_and_unmap() {
     assert!(crate::ui::mru::WindowMru::new(f.niri()).is_empty());
     f.add_output(2, (1024, 768));
     f.niri_focus_output(2);
-    f.niri_state().do_action(Action::ToggleScratchpad, false);
+    f.niri_state().do_action(
+        Action::ToggleScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.double_roundtrip(client);
     let shown = snapshot(&mut f);
     assert!(!shown.is_hidden);
@@ -70,14 +77,23 @@ fn hide_show_ipc_mru_and_unmap() {
         .layout
         .windows_for_output(&output)
         .any(|w| w.id().get() == id));
-    f.niri_state()
-        .do_action(Action::MoveWindowToScratchpadById(id), false);
+    f.niri_state().do_action(
+        Action::MoveWindowToScratchpadById(id),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(snapshot(&mut f).is_hidden);
-    f.niri_state()
-        .do_action(Action::ScratchpadShowWindow(id), false);
+    f.niri_state().do_action(
+        Action::ScratchpadShowWindow(id),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!snapshot(&mut f).is_hidden);
-    f.niri_state()
-        .do_action(Action::MoveWindowToScratchpad, false);
+    f.niri_state().do_action(
+        Action::MoveWindowToScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.client(client).window(&surface).attach_null();
     f.client(client).window(&surface).commit();
     f.double_roundtrip(client);
@@ -89,7 +105,11 @@ fn hide_show_ipc_mru_and_unmap() {
         .unwrap()
         .window_snapshot()
         .is_empty());
-    f.niri_state().do_action(Action::ToggleScratchpad, false);
+    f.niri_state().do_action(
+        Action::ToggleScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
 }
 
 #[test]
@@ -97,28 +117,43 @@ fn restore_actions_are_flag_gated_and_restore_to_source() {
     let (mut f, client, _) = window(Config::default());
     let id = snapshot(&mut f).id;
     let source_workspace = snapshot(&mut f).workspace_id;
-    f.niri_state()
-        .do_action(Action::MoveWindowToScratchpad, false);
+    f.niri_state().do_action(
+        Action::MoveWindowToScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.double_roundtrip(client);
     assert!(snapshot(&mut f).is_hidden);
 
     f.niri().config.borrow_mut().nacre.window_restore = false;
-    f.niri_state()
-        .do_action(Action::RestoreLastHiddenWindow, false);
+    f.niri_state().do_action(
+        Action::RestoreLastHiddenWindow,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(snapshot(&mut f).is_hidden);
 
     f.niri().config.borrow_mut().nacre.window_restore = true;
-    f.niri_state()
-        .do_action(Action::RestoreLastHiddenWindow, false);
+    f.niri_state().do_action(
+        Action::RestoreLastHiddenWindow,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.double_roundtrip(client);
     assert!(!snapshot(&mut f).is_hidden);
     assert_eq!(snapshot(&mut f).workspace_id, source_workspace);
 
-    f.niri_state()
-        .do_action(Action::MoveWindowToScratchpad, false);
+    f.niri_state().do_action(
+        Action::MoveWindowToScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.double_roundtrip(client);
-    f.niri_state()
-        .do_action(Action::RestoreCurrentWorkspaceHiddenWindows, false);
+    f.niri_state().do_action(
+        Action::RestoreCurrentWorkspaceHiddenWindows,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.double_roundtrip(client);
     assert!(!snapshot(&mut f).is_hidden);
     assert_eq!(snapshot(&mut f).id, id);
@@ -130,13 +165,21 @@ fn pin_action_ipc_survives_workspace_and_stack_switches() {
     config.layout.stacks.enabled = true;
     let (mut f, client, _) = window(config);
     let output = f.niri_output(1);
-    f.niri_state().do_action(Action::ToggleWindowPinned, false);
+    f.niri_state().do_action(
+        Action::ToggleWindowPinned,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.double_roundtrip(client);
     let pinned = snapshot(&mut f);
     assert!(pinned.is_pinned);
     assert!(pinned.is_floating);
     assert!(!crate::ui::mru::WindowMru::new(f.niri()).is_empty());
-    f.niri_state().do_action(Action::FocusWorkspaceDown, false);
+    f.niri_state().do_action(
+        Action::FocusWorkspaceDown(false),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.niri_complete_animations();
     assert!(snapshot(&mut f).is_pinned);
     assert!(f
@@ -144,8 +187,11 @@ fn pin_action_ipc_survives_workspace_and_stack_switches() {
         .layout
         .windows_for_output(&output)
         .any(|w| w.id().get() == pinned.id));
-    f.niri_state()
-        .do_action(Action::CreateStack(Some("other".into())), false);
+    f.niri_state().do_action(
+        Action::CreateStack(Some("other".into())),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.niri_complete_animations();
     assert!(snapshot(&mut f).is_pinned);
     assert!(f
@@ -153,8 +199,11 @@ fn pin_action_ipc_survives_workspace_and_stack_switches() {
         .layout
         .windows_for_output(&output)
         .any(|w| w.id().get() == pinned.id));
-    f.niri_state()
-        .do_action(Action::ToggleWindowPinnedById(pinned.id), false);
+    f.niri_state().do_action(
+        Action::ToggleWindowPinnedById(pinned.id),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(!snapshot(&mut f).is_pinned);
 }
 
@@ -164,9 +213,16 @@ fn native_flags_disable_actions_and_open_pinned_rule() {
     config.nacre.scratchpad = false;
     config.nacre.window_pinning = false;
     let (mut f, _, _) = window(config);
-    f.niri_state()
-        .do_action(Action::MoveWindowToScratchpad, false);
-    f.niri_state().do_action(Action::ToggleWindowPinned, false);
+    f.niri_state().do_action(
+        Action::MoveWindowToScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
+    f.niri_state().do_action(
+        Action::ToggleWindowPinned,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let win = snapshot(&mut f);
     assert!(!win.is_hidden);
     assert!(!win.is_pinned);
@@ -186,7 +242,11 @@ fn open_pinned_rule_applies_on_map() {
 fn pinned_window_does_not_steal_normal_window_focus() {
     let (mut f, client, _) = window(Config::default());
     let pinned_id = snapshot(&mut f).id;
-    f.niri_state().do_action(Action::ToggleWindowPinned, false);
+    f.niri_state().do_action(
+        Action::ToggleWindowPinned,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let surface = {
         let window = f.client(client).create_window();
         let surface = window.surface.clone();
@@ -206,14 +266,23 @@ fn pinned_window_does_not_steal_normal_window_focus() {
         .find(|(_, w)| w.id().get() != pinned_id)
         .map(|(_, w)| w.id().get())
         .unwrap();
-    f.niri_state()
-        .do_action(Action::FocusWindow(normal_id), false);
+    f.niri_state().do_action(
+        Action::FocusWindow(normal_id),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(f.niri().layout.focus().unwrap().id().get(), normal_id);
-    f.niri_state()
-        .do_action(Action::FocusWindow(pinned_id), false);
+    f.niri_state().do_action(
+        Action::FocusWindow(pinned_id),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(f.niri().layout.focus().unwrap().id().get(), pinned_id);
-    f.niri_state()
-        .do_action(Action::MoveWindowToScratchpad, false);
+    f.niri_state().do_action(
+        Action::MoveWindowToScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert_eq!(f.niri().layout.focus().unwrap().id().get(), normal_id);
     f.niri_state().ipc_refresh_layout();
     let windows = f.niri().ipc_server.as_ref().unwrap().window_snapshot();
@@ -225,18 +294,28 @@ fn pinned_window_does_not_steal_normal_window_focus() {
 #[test]
 fn hidden_window_survives_all_outputs_disconnecting() {
     let (mut f, client, _) = window(Config::default());
-    f.niri_state()
-        .do_action(Action::MoveWindowToScratchpad, false);
+    f.niri_state().do_action(
+        Action::MoveWindowToScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let id = snapshot(&mut f).id;
     let output = f.niri_output(1);
     f.niri().remove_output(&output);
     f.double_roundtrip(client);
     assert!(snapshot(&mut f).is_hidden);
-    f.niri_state().do_action(Action::ToggleScratchpad, false);
+    f.niri_state().do_action(
+        Action::ToggleScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(snapshot(&mut f).is_hidden);
     f.add_output(2, (1024, 768));
-    f.niri_state()
-        .do_action(Action::ScratchpadShowWindow(id), false);
+    f.niri_state().do_action(
+        Action::ScratchpadShowWindow(id),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.double_roundtrip(client);
     assert!(!snapshot(&mut f).is_hidden);
 }
@@ -284,10 +363,17 @@ fn opening_dialogs_for_hidden_and_overlay_windows_is_safe() {
     for hidden in [false, true] {
         let (mut f, client, surface) = window(Config::default());
         if hidden {
-            f.niri_state()
-                .do_action(Action::MoveWindowToScratchpad, false);
+            f.niri_state().do_action(
+                Action::MoveWindowToScratchpad,
+                false,
+                smithay::backend::input::InputTime::now(),
+            );
         } else {
-            f.niri_state().do_action(Action::ToggleWindowPinned, false);
+            f.niri_state().do_action(
+                Action::ToggleWindowPinned,
+                false,
+                smithay::backend::input::InputTime::now(),
+            );
         }
         let parent = f.client(client).window(&surface).xdg_toplevel.clone();
         let dialog = {
@@ -320,12 +406,23 @@ fn opening_dialogs_for_hidden_and_overlay_windows_is_safe() {
 #[test]
 fn fullscreen_windows_show_as_floating_scratchpad_and_pinned_overlays() {
     let (mut f, client, _) = window(Config::default());
-    f.niri_state().do_action(Action::FullscreenWindow, false);
+    f.niri_state().do_action(
+        Action::FullscreenWindow,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.double_roundtrip(client);
-    f.niri_state()
-        .do_action(Action::MoveWindowToScratchpad, false);
+    f.niri_state().do_action(
+        Action::MoveWindowToScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     assert!(snapshot(&mut f).is_hidden);
-    f.niri_state().do_action(Action::ToggleScratchpad, false);
+    f.niri_state().do_action(
+        Action::ToggleScratchpad,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     f.double_roundtrip(client);
     assert!(snapshot(&mut f).is_floating);
 
@@ -340,14 +437,21 @@ fn fullscreen_windows_show_as_floating_scratchpad_and_pinned_overlays() {
 #[test]
 fn unpinning_a_detached_window_never_loses_it() {
     let (mut f, client, _) = window(Config::default());
-    f.niri_state().do_action(Action::ToggleWindowPinned, false);
+    f.niri_state().do_action(
+        Action::ToggleWindowPinned,
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let id = snapshot(&mut f).id;
     let output = f.niri_output(1);
     f.niri().remove_output(&output);
     f.double_roundtrip(client);
     assert_eq!(snapshot(&mut f).id, id);
-    f.niri_state()
-        .do_action(Action::ToggleWindowPinnedById(id), false);
+    f.niri_state().do_action(
+        Action::ToggleWindowPinnedById(id),
+        false,
+        smithay::backend::input::InputTime::now(),
+    );
     let detached = snapshot(&mut f);
     assert_eq!(detached.id, id);
     assert!(!detached.is_pinned);

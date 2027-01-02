@@ -24,8 +24,10 @@ retain their existing hotplug and dead-owner behavior.
 
 A dead/destroyed acquisition owner can be replaced by a new client without
 returning to `Unlocked`. Replacement still needs locked output coverage;
-it inherits no authentication. Smithay `ff5fa7df` has no lock-destroy callback,
-so replacement checks the stored protocol object’s liveness. Its invalid
+it inherits no authentication. Replacement checks the stored
+protocol object’s liveness. Since niri 26.12, upstream cancels an unfinished lock when its
+client destroys the lock object (`lock_destroyed`); Lamella keeps the acquisition and only
+stops showing that lock’s surfaces. Its invalid
 pre-readiness unlock request still calls the compositor handler after posting an
 error; the handler now refuses to unlock an acquisition.
 

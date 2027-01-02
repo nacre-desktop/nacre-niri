@@ -13,7 +13,7 @@ use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
 use smithay::wayland::compositor::with_states;
-use smithay::wayland::shm;
+use smithay::wayland::{shm, Dispatch2, GlobalDispatch2};
 
 use crate::layer::motion::{LayerMotionGroup, MotionCurve, MotionPose, OpacityMode};
 use crate::layer::reveal::{
@@ -22,6 +22,7 @@ use crate::layer::reveal::{
 use crate::protocols::raw::bead_layer_motion::v1::server::{
     bead_layer_motion_manager_v1, bead_layer_motion_v1,
 };
+use crate::protocols::EmptyData;
 use crate::render_helpers::damage::ExtraDamage;
 
 const VERSION: u32 = 3;
@@ -149,12 +150,12 @@ pub trait LayerMotionHandler {
 impl LayerMotionManagerState {
     pub fn new<D>(display: &DisplayHandle) -> Self
     where
-        D: GlobalDispatch<BeadLayerMotionManagerV1, ()>,
-        D: Dispatch<BeadLayerMotionManagerV1, ()>,
+        D: GlobalDispatch<BeadLayerMotionManagerV1, EmptyData>,
+        D: Dispatch<BeadLayerMotionManagerV1, EmptyData>,
         D: Dispatch<BeadLayerMotionV1, ControllerData>,
         D: LayerMotionHandler + 'static,
     {
-        display.create_global::<D, BeadLayerMotionManagerV1, _>(VERSION, ());
+        display.create_global::<D, BeadLayerMotionManagerV1, _>(VERSION, EmptyData);
         Self {
             controllers: HashMap::new(),
         }
@@ -598,11 +599,13 @@ fn unpack_rgba(packed: u32) -> [u8; 4] {
 }
 
 fn decode_rects(bytes: &[u8]) -> Option<Vec<RevealRect>> {
-    if bytes.len() % 16 != 0 || bytes.len() / 16 > MAX_REVEAL_RECTS {
+    if !bytes.len().is_multiple_of(16) || bytes.len() / 16 > MAX_REVEAL_RECTS {
         return None;
     }
     bytes
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .map(|chunk| {
             let value = |offset| {
                 i32::from_ne_bytes(chunk[offset..offset + 4].try_into().unwrap()) as f32 / 256.
@@ -683,37 +686,35 @@ fn copy_terminal_buffer(
     }))
 }
 
-impl<D> GlobalDispatch<BeadLayerMotionManagerV1, (), D> for LayerMotionManagerState
+impl<D> GlobalDispatch2<BeadLayerMotionManagerV1, D> for EmptyData
 where
-    D: GlobalDispatch<BeadLayerMotionManagerV1, ()>,
-    D: Dispatch<BeadLayerMotionManagerV1, ()>,
+    D: Dispatch<BeadLayerMotionManagerV1, EmptyData>,
     D: Dispatch<BeadLayerMotionV1, ControllerData>,
     D: LayerMotionHandler + 'static,
 {
     fn bind(
+        &self,
         _state: &mut D,
         _handle: &DisplayHandle,
         _client: &Client,
         manager: New<BeadLayerMotionManagerV1>,
-        _global_data: &(),
         data_init: &mut DataInit<'_, D>,
     ) {
-        data_init.init(manager, ());
+        data_init.init(manager, EmptyData);
     }
 }
 
-impl<D> Dispatch<BeadLayerMotionManagerV1, (), D> for LayerMotionManagerState
+impl<D> Dispatch2<BeadLayerMotionManagerV1, D> for EmptyData
 where
-    D: Dispatch<BeadLayerMotionManagerV1, ()>,
     D: Dispatch<BeadLayerMotionV1, ControllerData>,
     D: LayerMotionHandler + 'static,
 {
     fn request(
+        &self,
         state: &mut D,
         _client: &Client,
         resource: &BeadLayerMotionManagerV1,
         request: bead_layer_motion_manager_v1::Request,
-        _data: &(),
         _handle: &DisplayHandle,
         data_init: &mut DataInit<'_, D>,
     ) {
@@ -762,24 +763,23 @@ where
     }
 }
 
-impl<D> Dispatch<BeadLayerMotionV1, ControllerData, D> for LayerMotionManagerState
+impl<D> Dispatch2<BeadLayerMotionV1, D> for ControllerData
 where
-    D: Dispatch<BeadLayerMotionV1, ControllerData>,
     D: LayerMotionHandler + 'static,
 {
     fn request(
+        &self,
         state: &mut D,
         _client: &Client,
         resource: &BeadLayerMotionV1,
         request: bead_layer_motion_v1::Request,
-        data: &ControllerData,
         _handle: &DisplayHandle,
         _data_init: &mut DataInit<'_, D>,
     ) {
         if state
             .layer_motion_manager_state()
             .controllers
-            .get(&data.surface)
+            .get(&self.surface)
             .is_none_or(|controller| controller.resource != *resource)
         {
             return;
@@ -788,11 +788,11 @@ where
             let now = state.layer_motion_now();
             state
                 .layer_motion_manager_state()
-                .remove_surface(&data.surface, now);
+                .remove_surface(&self.surface, now);
             return;
         }
         let manager = state.layer_motion_manager_state();
-        let Some(controller) = manager.controllers.get_mut(&data.surface) else {
+        let Some(controller) = manager.controllers.get_mut(&self.surface) else {
             return;
         };
         match request {
@@ -1294,18 +1294,18 @@ where
     }
 
     fn destroyed(
+        &self,
         state: &mut D,
         _client: smithay::reexports::wayland_server::backend::ClientId,
         resource: &BeadLayerMotionV1,
-        data: &ControllerData,
     ) {
         let manager = state.layer_motion_manager_state();
         if manager
             .controllers
-            .get(&data.surface)
+            .get(&self.surface)
             .is_some_and(|controller| &controller.resource == resource)
         {
-            if let Some(controller) = manager.controllers.remove(&data.surface) {
+            if let Some(controller) = manager.controllers.remove(&self.surface) {
                 if let Some(PendingTerminal::Buffer { buffer, .. }) = controller.pending_terminal {
                     buffer.release();
                 }
@@ -1315,21 +1315,6 @@ where
             }
         }
     }
-}
-
-#[macro_export]
-macro_rules! delegate_layer_motion {
-    ($(@<$( $lt:tt $( : $clt:tt $(+ $dlt:tt )* )? ),+>)? $ty: ty) => {
-        smithay::reexports::wayland_server::delegate_global_dispatch!($(@< $( $lt $( : $clt $(+ $dlt )* )? ),+ >)? $ty: [
-            $crate::protocols::raw::bead_layer_motion::v1::server::bead_layer_motion_manager_v1::BeadLayerMotionManagerV1: ()
-        ] => $crate::protocols::layer_motion::LayerMotionManagerState);
-        smithay::reexports::wayland_server::delegate_dispatch!($(@< $( $lt $( : $clt $(+ $dlt )* )? ),+ >)? $ty: [
-            $crate::protocols::raw::bead_layer_motion::v1::server::bead_layer_motion_manager_v1::BeadLayerMotionManagerV1: ()
-        ] => $crate::protocols::layer_motion::LayerMotionManagerState);
-        smithay::reexports::wayland_server::delegate_dispatch!($(@< $( $lt $( : $clt $(+ $dlt )* )? ),+ >)? $ty: [
-            $crate::protocols::raw::bead_layer_motion::v1::server::bead_layer_motion_v1::BeadLayerMotionV1: $crate::protocols::layer_motion::ControllerData
-        ] => $crate::protocols::layer_motion::LayerMotionManagerState);
-    };
 }
 
 #[cfg(test)]
