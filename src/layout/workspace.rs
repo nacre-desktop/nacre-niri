@@ -386,6 +386,12 @@ impl<W: LayoutElement> Workspace<W> {
         self.name = None;
     }
 
+    /// Become the workspace of the config that `other` was.
+    pub(super) fn take_declaration(&mut self, other: &Self) {
+        self.name = other.name.clone();
+        self.update_layout_config(other.layout_config.clone());
+    }
+
     pub fn has_windows_or_name(&self) -> bool {
         self.has_workspace_contents() || self.stack_persistent
     }

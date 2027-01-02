@@ -8,9 +8,10 @@ use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Element as _;
 use smithay::utils::{Point, Rectangle, Scale, Transform};
+use wayland_client::protocol::wl_pointer::ButtonState;
 
 use super::Fixture;
-use crate::layout::{StackNameEdit, StacksHit};
+use crate::layout::{StackNameEdit, StacksControl, StacksHit};
 use crate::niri::{Niri, OutputRenderElements};
 use crate::render_helpers::{render_to_vec as render_pixels, RenderCtx, RenderTarget};
 
@@ -1217,6 +1218,141 @@ fn egl_stacks_view_draws_every_stack() {
             assert_eq!(typed.replace('-', ""), "Work");
         }
     }
+}
+
+#[test]
+fn egl_deleting_a_stack_with_the_pointer_asks_first() {
+    let mut config = Config::parse_mem(
+        "output \"headless-1\" { scale 1.0; }
+        overview { stack-names { color \"#ff9e7b\"; background \"#141215\"; }; }",
+    )
+    .unwrap();
+    config.layout.stacks.enabled = true;
+    config.hotkey_overlay.skip_at_startup = true;
+    let mut fixture = Fixture::with_config(config);
+    fixture
+        .niri_state()
+        .backend
+        .headless()
+        .add_renderer()
+        .unwrap();
+    fixture.add_output(1, (1920, 1080));
+    let client = fixture.add_client();
+    for name in ["Play", "Work"] {
+        fixture.niri().layout.create_stack(Some(name.into()));
+        for width in [700, 900] {
+            colored_window(&mut fixture, client, width, [u32::MAX / 2; 3]);
+        }
+    }
+    fixture.niri_complete_animations();
+    // Handling a press reads the real time.
+    let start = crate::utils::get_monotonic_time();
+    let mut now = start;
+    set_time(fixture.niri(), now);
+    fixture.niri().layout.toggle_stacks_view();
+    let mut draw = |fixture: &mut Fixture, millis: u64| {
+        now += Duration::from_millis(millis);
+        set_time(fixture.niri(), now);
+        fixture.niri().advance_animations();
+        let (elements, scale) = output_elements(fixture, 1);
+        let size = fixture.niri_output(1).current_mode().unwrap().size;
+        let pixels = fixture
+            .niri_state()
+            .backend
+            .with_primary_renderer(|renderer| {
+                render_pixels(
+                    renderer,
+                    size,
+                    Scale::from(scale),
+                    Transform::Normal,
+                    Fourcc::Abgr8888,
+                    elements.iter().rev(),
+                )
+                .unwrap()
+            })
+            .unwrap();
+        if let Some(dir) = std::env::var_os("NACRE_STACKS_VIEW_DIR") {
+            let name = format!("deleting-{}.png", (now - start).as_millis());
+            let file = std::fs::File::create(std::path::Path::new(&dir).join(name)).unwrap();
+            crate::utils::write_png_rgba8(file, size.w as u32, size.h as u32, &pixels).unwrap();
+        }
+    };
+    // The middle of what is drawn for a button.
+    let middle = |fixture: &mut Fixture, control| {
+        let output = fixture.niri_output(1);
+        let layout = &fixture.niri().layout;
+        let hits: Vec<_> = (0..1920 * 1080 / 64)
+            .map(|i| Point::from((f64::from(i % 240 * 8), f64::from(i / 240 * 8))))
+            .filter(|pos| layout.stacks_hit(&output, *pos) == Some(StacksHit::Control(control)))
+            .collect();
+        (!hits.is_empty()).then(|| hits[hits.len() / 2])
+    };
+    let click = |fixture: &mut Fixture, pos: Point<f64, _>| {
+        let pointer = fixture.client(client).create_virtual_pointer("headless-1");
+        pointer.motion_absolute(1, pos.x as u32, pos.y as u32, 1920, 1080);
+        pointer.frame();
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            pointer.button(2, 0x110, state);
+            pointer.frame();
+            fixture.double_roundtrip(client);
+        }
+    };
+    let asked_to_close = |fixture: &mut Fixture| {
+        let windows = fixture.client(client).state.windows.iter();
+        windows.filter(|window| window.close_requested).count()
+    };
+    let stacks = |fixture: &mut Fixture| fixture.niri().layout.stacks().len();
+
+    draw(&mut fixture, 5_000);
+    let button = middle(&mut fixture, StacksControl::Remove).unwrap();
+    for _ in 0..2 {
+        // Also the second press of a double click, wherever the new buttons are.
+        click(&mut fixture, button);
+        draw(&mut fixture, 100);
+        assert_eq!(middle(&mut fixture, StacksControl::Delete), None);
+    }
+    assert_eq!((stacks(&mut fixture), asked_to_close(&mut fixture)), (3, 0));
+    let question = fixture.niri().layout.stack_to_delete();
+    assert!(question.is_some());
+
+    // A press anywhere else keeps the stack, and is not a press on what is there.
+    draw(&mut fixture, 1_000);
+    click(&mut fixture, Point::from((960., 400.)));
+    assert_eq!(fixture.niri().layout.stack_to_delete(), None);
+    assert!(fixture.niri().layout.stacks_view_is_open());
+    draw(&mut fixture, 100);
+    click(&mut fixture, button);
+    draw(&mut fixture, 1_000);
+    let keep = middle(&mut fixture, StacksControl::Keep).unwrap();
+    click(&mut fixture, keep);
+    assert_eq!(fixture.niri().layout.stack_to_delete(), None);
+    assert_eq!((stacks(&mut fixture), asked_to_close(&mut fixture)), (3, 0));
+
+    draw(&mut fixture, 100);
+    click(&mut fixture, button);
+    draw(&mut fixture, 1_000);
+    let delete = middle(&mut fixture, StacksControl::Delete).unwrap();
+    click(&mut fixture, delete);
+    assert_eq!(
+        asked_to_close(&mut fixture),
+        2,
+        "only the windows of this stack"
+    );
+    assert_eq!(stacks(&mut fixture), 3, "until they are gone");
+    let windows = fixture.client(client).state.windows.iter();
+    let closing: Vec<_> = windows
+        .filter(|window| window.close_requested)
+        .map(|window| window.surface.clone())
+        .collect();
+    for surface in closing {
+        let window = fixture.client(client).window(&surface);
+        window.attach_null();
+        window.commit();
+        fixture.double_roundtrip(client);
+    }
+    assert_eq!(stacks(&mut fixture), 2);
+    assert_eq!(fixture.niri().layout.windows().count(), 2);
+    draw(&mut fixture, 1_000);
 }
 
 fn colored_window(

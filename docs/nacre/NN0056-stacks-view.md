@@ -35,7 +35,7 @@ Keys in this view. Those at the bottom of it can be clicked too:
 | Enter, or a click on a workspace | Open it |
 | N | New stack |
 | R, F2, or a click on a name | Rename. Left, Right, Home, End, Delete and a click move through the name. Enter keeps it, Escape the old one; an empty name gives the default one back |
-| Delete | Remove the middle stack |
+| Delete | Delete the middle stack and close its windows, after a question: Enter deletes, Escape or a click anywhere else keeps it |
 | S | Move every screen's stack one screen on, with two or more screens |
 | Escape | Back to the stack the view was opened from |
 
@@ -76,15 +76,29 @@ What a swipe does is decided when it starts, so a stack sliding in under the poi
 change it. The row follows the fingers. When they let go it glides on with their speed and stops
 at a stack.
 
-`remove-stack [reference]` deletes a stack, by default the focused one. It never
-closes a window: workspaces with content move, in order, behind those of the nearest
-previous stack that no output shows, and that stack takes its place on screen. The action
-does nothing for the last stack, when every other stack is on an output, and during a
+## Deleting a stack
+
+`remove-stack [reference]` deletes a stack, by default the focused one. It opens this view and
+asks first, in place of the buttons: "Delete Work and close its 4 windows?". With
+`skip-confirmation=true` it does not ask. For half a second after the question appears it takes no
+click, so that a double click on the button is not an answer.
+
+The windows of the stack are asked to close, as `close-window` does. The stack goes with the last
+one, and with it its workspaces. Nothing moves to another stack. A program that stays, because it
+asks about unsaved work, keeps the stack; if it is still open after a minute, closing it later no
+longer deletes the stack. On screen, the nearest previous stack that no output shows takes its
+place.
+
+Every output needs a stack, so the action does nothing with as many stacks as outputs, or during a
 window drag.
+
+Workspaces that the config declares exist as long as the config says so. Their names go on to the
+workspaces of the stack that takes the place, in order, because the next time the config is read it
+would otherwise make them again in front of those of another stack.
 
 ## Verification
 
-`stacks_view_*`, `rotating_two_stacks_*`, `holding_a_key_*`, `quick_taps_*`, `the_plain_overview_*` and `removing_a_stack_*`
+`stacks_view_*`, `rotating_two_stacks_*`, `holding_a_key_*`, `quick_taps_*`, `the_plain_overview_*`, `deleting_*` and `the_question_*`
 in `src/layout/tests/stacks.rs` cover geometry, order, animation and removal, and the
 randomized layout operations include the new actions. `egl_stacks_view_draws_every_stack`
 renders real frames; set `NACRE_STACKS_VIEW_DIR` to keep them as pictures.

@@ -4,7 +4,10 @@
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::iter;
+use std::time::Duration;
 
+use niri_config::WorkspaceReference;
 use pangocairo::cairo::{self, ImageSurface};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::utils::{
@@ -163,6 +166,8 @@ pub(super) struct StacksView {
     drag: Option<StackDrag>,
     /// The name being typed.
     rename: Option<StackRename>,
+    /// The stack to delete, when that is asked, and since when.
+    deleting: Option<(u64, Duration)>,
 }
 
 #[derive(Debug, Clone)]
@@ -192,6 +197,10 @@ pub enum StacksControl {
     RotateScreens,
     Open,
     Back,
+    /// The question whether to delete a stack; not a button.
+    Question,
+    Delete,
+    Keep,
 }
 
 /// What is under the pointer in the stacks view, other than workspaces and windows.
@@ -393,6 +402,13 @@ const STACKS_CONTROLS: [(StacksControl, &str); 7] = [
     (StacksControl::Open, "Enter\u{2002}Open"),
     (StacksControl::Back, "Esc\u{2002}Back"),
 ];
+/// These take the place of the others while there is a question.
+const DELETE_CONTROLS: [(StacksControl, &str); 2] = [
+    (StacksControl::Delete, "Enter\u{2002}Delete"),
+    (StacksControl::Keep, "Esc\u{2002}Keep"),
+];
+/// The second press of a double click must not answer the question that the first one opened.
+const ANSWER_DELAY: Duration = Duration::from_millis(500);
 
 /// Space between two stacks in the overview.
 const COLUMN_GAP: f64 = 24.;
@@ -480,6 +496,7 @@ impl<W: LayoutElement> Layout<W> {
             held: false,
             drag: None,
             rename: None,
+            deleting: None,
         });
         if self.overview_open {
             self.stack_overview.clear();
@@ -511,6 +528,7 @@ impl<W: LayoutElement> Layout<W> {
             held: false,
             drag: None,
             rename: None,
+            deleting: None,
         });
     }
 
@@ -560,7 +578,60 @@ impl<W: LayoutElement> Layout<W> {
             .get(output)?
             .iter()
             .find(|(_, area)| area.contains(pos))?;
+        let asked = self.stacks_view.as_ref().and_then(|view| view.deleting);
+        let just_asked =
+            asked.is_some_and(|(_, since)| self.clock.now_unadjusted() < since + ANSWER_DELAY);
+        if just_asked {
+            return Some(StacksHit::Control(StacksControl::Question));
+        }
         Some(*hit)
+    }
+
+    /// Ask in the view of all stacks whether to delete one, by default the focused one.
+    pub fn ask_to_delete_stack(&mut self, reference: Option<&WorkspaceReference>) -> bool {
+        let Some(id) = self.stack_to_change(reference) else {
+            return false;
+        };
+        if !self.can_delete_stack(id) || self.interactive_move.is_some() {
+            return false;
+        }
+        if !self.stacks_view_is_open() {
+            self.toggle_stacks_view();
+        }
+        let now = self.clock.now_unadjusted();
+        let Some(view) = &mut self.stacks_view else {
+            return false;
+        };
+        view.rename = None;
+        view.drag = None;
+        view.deleting = Some((id, now));
+        true
+    }
+
+    /// The stack that the question is about.
+    pub fn stack_to_delete(&self) -> Option<u64> {
+        if !self.stacks_view_is_open() {
+            return None;
+        }
+        let (id, _) = self.stacks_view.as_ref()?.deleting?;
+        self.can_delete_stack(id).then_some(id)
+    }
+
+    /// Take the question away without deleting anything.
+    pub fn keep_stack(&mut self) {
+        if let Some(view) = &mut self.stacks_view {
+            view.deleting = None;
+        }
+    }
+
+    pub(super) fn delete_question(&self) -> Option<String> {
+        let id = self.stack_to_delete()?;
+        let name = self.stack_label(id);
+        Some(match self.stack_window_count(id) {
+            0 => format!("Delete {name}?"),
+            1 => format!("Delete {name} and close its window?"),
+            count => format!("Delete {name} and close its {count} windows?"),
+        })
     }
 
     /// The stack that a dragged one would trade places with at `pos`.
@@ -1666,12 +1737,29 @@ impl<W: LayoutElement> Layout<W> {
             let size = output_size(output);
             let screens = self.monitors().count();
             let mut buttons = Vec::new();
-            for (idx, (control, text)) in STACKS_CONTROLS.iter().enumerate() {
-                // Only with something to rotate.
-                if *control == StacksControl::RotateScreens && screens < 2 {
-                    continue;
-                }
-                let id = CONTROL_ID - 16 - idx as u64;
+            let question = self.delete_question();
+            let can_delete = active.is_some_and(|id| self.can_delete_stack(id));
+            let controls: Vec<(StacksControl, &str)> = match &question {
+                Some(question) => iter::once((StacksControl::Question, question.as_str()))
+                    .chain(DELETE_CONTROLS)
+                    .collect(),
+                None => STACKS_CONTROLS
+                    .into_iter()
+                    .filter(|(control, _)| match control {
+                        // Only with something to rotate.
+                        StacksControl::RotateScreens => screens > 1,
+                        StacksControl::Remove => can_delete,
+                        _ => true,
+                    })
+                    .collect(),
+            };
+            for (control, text) in controls {
+                let id = CONTROL_ID - 16 - control as u64;
+                let style = if control == StacksControl::Question {
+                    PillStyle::Target
+                } else {
+                    PillStyle::Button
+                };
                 let pill = move |renderer: &mut R, hovered| {
                     self.stack_overview.pill(
                         renderer,
@@ -1679,7 +1767,7 @@ impl<W: LayoutElement> Layout<W> {
                         text,
                         scale,
                         size.w - 32.,
-                        PillStyle::Button,
+                        style,
                         hovered,
                         None,
                         &colors,
@@ -1687,7 +1775,7 @@ impl<W: LayoutElement> Layout<W> {
                     )
                 };
                 if let Some(plain) = pill(ctx.renderer, false) {
-                    buttons.push((*control, plain, pill));
+                    buttons.push((control, plain, pill));
                 }
             }
             const GAP: f64 = 8.;
@@ -1702,7 +1790,9 @@ impl<W: LayoutElement> Layout<W> {
                 let center = Point::from((x + width(&plain) / 2., size.h - 40.));
                 x += width(&plain) + GAP;
                 let (mut elem, area) = place_pill(plain, scale, center, label_alpha);
-                if pointer.is_some_and(|pointer| area.contains(pointer)) {
+                if control != StacksControl::Question
+                    && pointer.is_some_and(|pointer| area.contains(pointer))
+                {
                     if let Some(hovered) = pill(ctx.renderer, true) {
                         elem = place_pill(hovered, scale, center, label_alpha).0;
                     }

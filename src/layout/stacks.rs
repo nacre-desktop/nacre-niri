@@ -11,6 +11,10 @@ use super::LayoutElement;
 
 static STACK_ID: AtomicU64 = AtomicU64::new(1);
 
+/// How long a stack being deleted waits for its windows to close. A program may ask about unsaved
+/// work; without a limit, closing its last window hours later would still delete the stack.
+const STACK_CLOSING_TIME: Duration = Duration::from_secs(60);
+
 #[derive(Debug)]
 pub(super) struct Stack<W: LayoutElement> {
     /// Stack owned here while the stack is not leased to a monitor.
@@ -30,6 +34,9 @@ pub(super) struct Stack<W: LayoutElement> {
     pub configured_name: Option<String>,
     /// Read back from the state file at startup.
     pub restored: bool,
+    /// Made for a screen that was added to others. It has as many workspaces as a stack made on
+    /// purpose, but does not outlive the screen while it is empty.
+    pub for_screen: bool,
 }
 
 /// What a stack without a name of its own is called: its place, which `focus-stack 2` uses.
@@ -70,6 +77,7 @@ impl<W: LayoutElement> Stack<W> {
             user_named: false,
             configured_name: None,
             restored: false,
+            for_screen: false,
         }
     }
 
@@ -356,7 +364,7 @@ impl<W: LayoutElement> Layout<W> {
         let nonpersistent_ids: Vec<_> = self
             .stacks
             .iter()
-            .filter(|stack| !stack.persistent)
+            .filter(|stack| !stack.persistent && !stack.for_screen)
             .map(|stack| stack.id)
             .collect();
         for stack in &mut self.stacks {
@@ -645,9 +653,10 @@ impl<W: LayoutElement> Layout<W> {
                     || c.original_output.as_deref() == Some(&name)
             })
             .map(|c| c.id);
-        // Actual recent use outranks an unused configured startup stack when restoring a
-        // monitor after all outputs were removed.
-        let recent_hidden_id = if home_id.is_none() {
+        // The only screen shows what was used last, which outranks an unused configured startup
+        // stack. A screen beside others gets a stack of its own instead: what is hidden was put
+        // away, and may not be meant for whoever looks at a new screen.
+        let recent_hidden_id = if home_id.is_none() && !had_outputs {
             self.stack_recent_use.iter().rev().copied().find(|id| {
                 !self.monitors().any(|monitor| monitor.stack_id == Some(*id))
                     && self.stacks.iter().any(|stack| stack.id == *id)
@@ -678,6 +687,9 @@ impl<W: LayoutElement> Layout<W> {
                     .iter()
                     .find(|stack| {
                         !is_side_stack(stack)
+                            && (!had_outputs
+                                || stack.configured_name.is_some()
+                                    && !self.stack_recent_use.contains(&stack.id))
                             && !self
                                 .monitors()
                                 .any(|monitor| monitor.stack_id == Some(stack.id))
@@ -694,6 +706,11 @@ impl<W: LayoutElement> Layout<W> {
             .or(fallback_hidden_id)
             .unwrap_or_else(|| {
                 let id = self.new_stack(None, Some(name.clone()), false);
+                if had_outputs {
+                    if let Some(stack) = self.stacks.iter_mut().find(|c| c.id == id) {
+                        stack.for_screen = true;
+                    }
+                }
                 if !had_outputs && self.stacks.iter().any(is_side_stack) {
                     // The output's own stack comes before the ones made beside it.
                     self.stacks.rotate_right(1);
@@ -735,6 +752,9 @@ impl<W: LayoutElement> Layout<W> {
                 stack.active_workspace = Some(arriving[0].id());
             }
             stack.workspaces.splice(0..0, arriving);
+        }
+        if self.stacks.iter().any(|c| c.id == id && c.for_screen) {
+            self.fill_stack_workspaces(id);
         }
         let stack = self.stacks.iter_mut().find(|c| c.id == id).unwrap();
         if !reused {
@@ -1155,6 +1175,7 @@ impl<W: LayoutElement> Layout<W> {
         let width = output_size(output).w;
         let step = if side { width } else { -width };
         let distance = self.stacks_turn_to(output, target, next).unwrap_or(step);
+        self.keep_stack();
         let held = self.stacks_rotation_held();
         self.stack_switch_pending = None;
         let old = self.stack_switch.take();
@@ -1209,6 +1230,7 @@ impl<W: LayoutElement> Layout<W> {
         if !self.stacks_view_is_open() || self.next_stack(shown, true, output, true).is_none() {
             return false;
         }
+        self.keep_stack();
         self.focus_output(output);
         self.stack_switch_pending = None;
         // Catch a turn that is still going.
@@ -1693,31 +1715,90 @@ impl<W: LayoutElement> Layout<W> {
     /// Delete a stack; its workspaces with windows move to a neighbouring hidden stack, which is
     /// then shown in its place. The last stack stays, and so does one with no hidden stack to take
     /// its windows.
-    pub fn remove_stack(&mut self, reference: Option<&WorkspaceReference>) -> bool {
-        if !self.options.layout.stacks.enabled || self.interactive_move.is_some() {
+    pub(super) fn stack_to_change(&self, reference: Option<&WorkspaceReference>) -> Option<u64> {
+        match reference {
+            Some(reference) => {
+                let mut stacks = self.stacks.iter().enumerate();
+                let found = stacks.find(|(idx, stack)| stack.matches_reference(reference, *idx));
+                found.map(|(_, stack)| stack.id)
+            }
+            None => self.active_monitor_ref().and_then(|m| m.stack_id),
+        }
+    }
+
+    /// Whether a stack can be deleted: every screen needs one.
+    pub(super) fn can_delete_stack(&self, id: u64) -> bool {
+        self.options.layout.stacks.enabled
+            && self.stacks.len() > self.monitors().count().max(1)
+            && self.stacks.iter().any(|stack| stack.id == id)
+    }
+
+    pub(super) fn stack_window_count(&self, id: u64) -> usize {
+        self.stack_workspaces(id)
+            .map(|ws| ws.windows().count())
+            .sum()
+    }
+
+    /// Delete a stack, by default the focused one, and close its windows. Returns its name and the
+    /// windows, for the caller to ask them to close. The stack goes with the last of them. A
+    /// program that stays, because it asks about unsaved work, keeps the stack.
+    pub fn delete_stack(
+        &mut self,
+        reference: Option<&WorkspaceReference>,
+    ) -> Option<(String, Vec<W::Id>)> {
+        let id = self.stack_to_change(reference)?;
+        if !self.can_delete_stack(id) || self.interactive_move.is_some() {
+            return None;
+        }
+        let name = self.stack_label(id);
+        let windows: Vec<_> = self
+            .stack_workspaces(id)
+            .flat_map(|ws| ws.windows())
+            .map(|window| window.id().clone())
+            .collect();
+        if windows.is_empty() {
+            self.remove_empty_stack(id);
+        } else {
+            let until = self.clock.now_unadjusted() + STACK_CLOSING_TIME;
+            self.stacks_closing.retain(|(closing, _)| *closing != id);
+            self.stacks_closing.push((id, until));
+        }
+        Some((name, windows))
+    }
+
+    /// Remove the stacks being deleted whose windows are gone by now.
+    pub(super) fn finish_closing_stacks(&mut self) {
+        if self.stacks_closing.is_empty() {
+            return;
+        }
+        let now = self.clock.now_unadjusted();
+        for (id, until) in std::mem::take(&mut self.stacks_closing) {
+            if !self.stacks.iter().any(|stack| stack.id == id) {
+                continue;
+            }
+            if now > until {
+                debug!("a stack stays, as it still has windows");
+            } else if !self.remove_empty_stack(id) {
+                self.stacks_closing.push((id, until));
+            }
+        }
+    }
+
+    /// Remove a stack without windows. A screen showing it gets the nearest previous stack that is
+    /// on no screen.
+    fn remove_empty_stack(&mut self, id: u64) -> bool {
+        if !self.can_delete_stack(id)
+            || self.interactive_move.is_some()
+            || self.stack_workspaces(id).any(|ws| ws.has_windows())
+        {
             return false;
         }
-        let index = match reference {
-            Some(reference) => self
-                .stacks
-                .iter()
-                .enumerate()
-                .position(|(i, c)| c.matches_reference(reference, i)),
-            None => {
-                let active = self.active_monitor_ref().and_then(|m| m.stack_id);
-                self.stacks.iter().position(|c| Some(c.id) == active)
-            }
-        };
-        let Some(index) = index else {
-            return false;
-        };
-        let id = self.stacks[index].id;
+        let index = self.stacks.iter().position(|c| c.id == id).unwrap();
         let len = self.stacks.len();
         // The previous stack first, so that deleting a new stack returns to where it was made.
-        let Some(target) = (1..len)
-            .map(|step| self.stacks[(index + len - step) % len].id)
-            .find(|id| !self.monitors().any(|m| m.stack_id == Some(*id)))
-        else {
+        let others = || (1..len).map(|step| self.stacks[(index + len - step) % len].id);
+        let hidden = others().find(|id| !self.monitors().any(|m| m.stack_id == Some(*id)));
+        let Some(target) = hidden.or_else(|| others().next()) else {
             return false;
         };
         self.stack_switch_pending = None;
@@ -1732,39 +1813,78 @@ impl<W: LayoutElement> Layout<W> {
             .find(|m| m.stack_id == Some(id))
             .map(|m| m.output_name().clone());
         if let Some(output) = &shown_on {
-            // Both stacks are stored while their workspaces are joined.
-            let placeholder = self.new_stack(None, None, false);
-            self.show_stack_on_output(output, placeholder);
+            // More stacks than screens, so there is a hidden one to show instead.
+            self.show_stack_on_output(output, target);
         }
         let index = self.stacks.iter().position(|c| c.id == id).unwrap();
         let removed = self.stacks.remove(index);
         let into = self.stacks.iter_mut().find(|c| c.id == target).unwrap();
-        let at = into
-            .workspaces
-            .iter()
-            .rposition(|ws| ws.has_workspace_contents())
-            .map_or(0, |last| last + 1);
-        let moved: Vec<_> = removed
-            .workspaces
-            .into_iter()
-            .filter(|ws| ws.has_workspace_contents())
-            .collect();
-        into.workspaces.splice(at..at, moved);
         if into.home_output.is_none() {
             into.home_output = removed.home_output;
             into.original_output = into.original_output.take().or(removed.original_output);
         }
+        self.pass_on_declared_workspaces(removed.workspaces, target);
         for back in self.stack_returns.values_mut() {
             if *back == id {
                 *back = target;
             }
         }
         self.stack_recent_use.retain(|recent| *recent != id);
-        if let Some(output) = &shown_on {
-            self.show_stack_on_output(output, target);
-        }
         self.clean_up_stacks();
+        info!("deleted a stack");
         true
+    }
+
+    /// The config would make its workspaces again when it is next read, in front of those of some
+    /// stack. So their names go on to the workspaces of `target`, in order.
+    fn pass_on_declared_workspaces(&mut self, removed: Vec<Workspace<W>>, target: u64) {
+        let declared = &self.options.declared_workspace_names;
+        let mut declared: Vec<_> = removed
+            .into_iter()
+            .filter(|ws| ws.name().is_some_and(|name| declared.contains(name)))
+            .collect();
+        if declared.is_empty() {
+            return;
+        }
+        let monitors = match &mut self.monitor_set {
+            MonitorSet::Normal { monitors, .. } => monitors.as_mut_slice(),
+            MonitorSet::NoOutputs { .. } => &mut [],
+        };
+        let mut monitor = monitors.iter_mut().find(|m| m.stack_id == Some(target));
+        let output = monitor.as_ref().map(|monitor| monitor.output().clone());
+        let stack = self.stacks.iter_mut().find(|c| c.id == target);
+        let workspaces = match (&mut monitor, stack) {
+            (Some(monitor), _) => &mut monitor.workspaces,
+            (None, Some(stack)) => &mut stack.workspaces,
+            (None, None) => return,
+        };
+        for ws in workspaces.iter_mut().filter(|ws| ws.name().is_none()) {
+            if declared.is_empty() {
+                break;
+            }
+            ws.take_declaration(&declared.remove(0));
+        }
+        for mut ws in declared {
+            ws.set_output(output.clone());
+            workspaces.push(ws);
+        }
+        if let Some(monitor) = monitor {
+            if monitor
+                .workspaces
+                .last()
+                .is_some_and(|ws| ws.has_workspace_contents())
+            {
+                monitor.add_workspace_bottom();
+            }
+            if monitor.options.layout.empty_workspace_above_first
+                && monitor
+                    .workspaces
+                    .first()
+                    .is_some_and(|ws| ws.has_workspace_contents())
+            {
+                monitor.add_workspace_top();
+            }
+        }
     }
 
     pub fn move_window_to_stack_next(&mut self) {

@@ -928,7 +928,14 @@ enum Op {
         drop: bool,
     },
     StackRename(#[proptest(strategy = "prop::option::of(0..3u8)")] Option<u8>),
-    RemoveStack(#[proptest(strategy = "prop::option::of(1..=5u8)")] Option<u8>),
+    AskToDeleteStack(#[proptest(strategy = "prop::option::of(1..=5u8)")] Option<u8>),
+    DeleteStack {
+        #[proptest(strategy = "prop::option::of(1..=5u8)")]
+        index: Option<u8>,
+        /// How many of its windows close.
+        #[proptest(strategy = "0..4usize")]
+        closing: usize,
+    },
     UpdateConfig {
         #[proptest(strategy = "arbitrary_layout_part().prop_map(Box::new)")]
         layout_config: Box<niri_config::LayoutPart>,
@@ -1949,8 +1956,17 @@ impl Op {
                 }
                 layout.edit_stack_name(StackNameEdit::Commit);
             }
-            Op::RemoveStack(index) => {
-                layout.remove_stack(index.map(WorkspaceReference::Index).as_ref());
+            Op::AskToDeleteStack(index) => {
+                let reference = index.map(WorkspaceReference::Index);
+                let asked = layout.ask_to_delete_stack(reference.as_ref());
+                assert_eq!(asked, layout.stack_to_delete().is_some() && asked);
+            }
+            Op::DeleteStack { index, closing } => {
+                let reference = index.map(WorkspaceReference::Index);
+                let (_, windows) = layout.delete_stack(reference.as_ref()).unwrap_or_default();
+                for window in windows.iter().take(closing) {
+                    layout.remove_window(window, Transaction::new());
+                }
             }
             Op::ToggleOverview => {
                 layout.toggle_overview();
@@ -4357,7 +4373,11 @@ fn a_hidden_stack_keeps_no_drag_of_its_row() {
         "the stack that left the screen keeps no drag"
     );
     drag.apply(&mut layout);
-    Op::RemoveStack(None).apply(&mut layout);
+    Op::DeleteStack {
+        index: None,
+        closing: usize::MAX,
+    }
+    .apply(&mut layout);
     layout.verify_invariants();
 }
 

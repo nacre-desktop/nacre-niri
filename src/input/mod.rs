@@ -581,6 +581,29 @@ impl State {
                     return FilterResult::Intercept(None);
                 }
 
+                // The question whether to delete a stack. Shortcuts with other modifiers keep
+                // working.
+                if pressed
+                    && !(mods.ctrl || mods.alt || mods.logo)
+                    && !modified.is_modifier_key()
+                    && this.niri.layout.stack_to_delete().is_some()
+                    && this.niri.keyboard_focus.is_overview()
+                {
+                    // Another press of Delete is not an answer. Any other key keeps the stack, and
+                    // then does what it does without the question.
+                    let answer = match modified {
+                        Keysym::Delete | Keysym::KP_Delete => Some(StacksControl::Question),
+                        Keysym::Return | Keysym::KP_Enter => Some(StacksControl::Delete),
+                        Keysym::Escape => Some(StacksControl::Keep),
+                        _ => None,
+                    };
+                    this.answer_delete_question(answer.unwrap_or(StacksControl::Keep));
+                    if answer.is_some() {
+                        this.niri.suppressed_keys.insert(key_code);
+                        return FilterResult::Intercept(None);
+                    }
+                }
+
                 if let Some(Keysym::space) = raw {
                     this.niri.screenshot_ui.set_space_down(pressed);
                 }
@@ -643,6 +666,15 @@ impl State {
         let (output, pos) = self.niri.output_under(location)?;
         let output = output.clone();
         let hit = self.niri.layout.stacks_hit(&output, pos);
+        if self.niri.layout.stack_to_delete().is_some() {
+            // A press next to the question keeps the stack and does nothing else.
+            let answer = match hit {
+                Some(StacksHit::Control(control)) => control,
+                _ => StacksControl::Keep,
+            };
+            self.answer_delete_question(answer);
+            return Some(StacksHit::Control(StacksControl::Question));
+        }
         if self.niri.layout.place_stack_name_caret(&output, pos) {
             self.niri.queue_redraw_all();
             // Like a press on the rename button, so that the name is not dragged.
@@ -663,15 +695,47 @@ impl State {
                     StacksControl::Next => Action::FocusStackNext,
                     StacksControl::New => Action::CreateStack(None),
                     StacksControl::Rename => Action::StartStackRename,
-                    StacksControl::Remove => Action::RemoveStack(None),
+                    StacksControl::Remove => Action::RemoveStack(None, false),
                     StacksControl::RotateScreens => Action::RotateStacksNext,
                     StacksControl::Open => Action::CloseOverview,
                     StacksControl::Back => Action::CancelStacksView,
+                    StacksControl::Question | StacksControl::Delete | StacksControl::Keep => {
+                        return hit;
+                    }
                 },
                 false,
             );
         }
         hit
+    }
+
+    fn answer_delete_question(&mut self, answer: StacksControl) {
+        match answer {
+            StacksControl::Question => return,
+            StacksControl::Delete => {
+                if let Some(stack) = self.niri.layout.stack_to_delete() {
+                    self.delete_stack(Some(&niri_config::WorkspaceReference::Id(stack)));
+                }
+            }
+            _ => (),
+        }
+        self.niri.layout.keep_stack();
+        self.niri.queue_redraw_all();
+    }
+
+    /// Delete a stack and ask its windows to close.
+    fn delete_stack(&mut self, reference: Option<&niri_config::WorkspaceReference>) {
+        let Some((name, windows)) = self.niri.layout.delete_stack(reference) else {
+            return;
+        };
+        info!("deleting stack {name:?} and its {} windows", windows.len());
+        for window in windows {
+            window.toplevel().expect("no X11 support").send_close();
+        }
+        self.maybe_warp_cursor_to_focus();
+        self.niri.layer_shell_on_demand_focus = None;
+        self.niri.queue_redraw_all();
+        self.ipc_refresh_layout();
     }
 
     /// Start turning the view of all stacks with the fingers. Unless `anywhere`, not over the shown
@@ -2616,12 +2680,11 @@ impl State {
                 self.niri.layout.cancel_stacks_view();
                 self.niri.queue_redraw_all();
             }
-            Action::RemoveStack(reference) => {
-                if self.niri.layout.remove_stack(reference.as_ref()) {
-                    self.maybe_warp_cursor_to_focus();
-                    self.niri.layer_shell_on_demand_focus = None;
+            Action::RemoveStack(reference, skip_confirmation) => {
+                if skip_confirmation {
+                    self.delete_stack(reference.as_ref());
+                } else if self.niri.layout.ask_to_delete_stack(reference.as_ref()) {
                     self.niri.queue_redraw_all();
-                    self.ipc_refresh_layout();
                 }
             }
             Action::ToggleOverview => {
@@ -5273,7 +5336,7 @@ fn hardcoded_overview_bind(raw: Keysym, mods: ModifiersState, stacks: bool) -> O
         }
         Keysym::Delete if stacks => {
             repeat = false;
-            Action::RemoveStack(None)
+            Action::RemoveStack(None, false)
         }
         Keysym::r | Keysym::F2 if stacks => {
             repeat = false;

@@ -858,7 +858,7 @@ fn window_workspace_action_dispatch_matrix_covers_variants() {
         ("ToggleOverview", |_| Action::ToggleOverview),
         ("ToggleStacksView", |_| Action::ToggleStacksView),
         ("CancelStacksView", |_| Action::CancelStacksView),
-        ("RemoveStack", |_| Action::RemoveStack(None)),
+        ("RemoveStack", |_| Action::RemoveStack(None, true)),
         ("ShowHotkeyOverlay", |_| Action::ShowHotkeyOverlay),
         ("ToggleWindowUrgent", |c| {
             Action::ToggleWindowUrgent(c.hidden_window)

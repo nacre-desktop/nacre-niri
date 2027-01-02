@@ -395,7 +395,10 @@ pub enum Action {
     CancelStacksView,
     #[knuffel(skip)]
     StartStackRename,
-    RemoveStack(#[knuffel(argument)] Option<WorkspaceReference>),
+    RemoveStack(
+        #[knuffel(argument)] Option<WorkspaceReference>,
+        #[knuffel(property(name = "skip-confirmation"), default)] bool,
+    ),
     ToggleOverview,
     OpenOverview,
     CloseOverview,
@@ -782,9 +785,10 @@ impl From<niri_ipc::Action> for Action {
             niri_ipc::Action::ClearDynamicCastTarget {} => Self::ClearDynamicCastTarget,
             niri_ipc::Action::StopCast { session_id } => Self::StopCast(session_id),
             niri_ipc::Action::ToggleStacksView {} => Self::ToggleStacksView,
-            niri_ipc::Action::RemoveStack { reference } => {
-                Self::RemoveStack(reference.map(WorkspaceReference::from))
-            }
+            niri_ipc::Action::RemoveStack {
+                reference,
+                skip_confirmation,
+            } => Self::RemoveStack(reference.map(WorkspaceReference::from), skip_confirmation),
             niri_ipc::Action::ToggleOverview {} => Self::ToggleOverview,
             niri_ipc::Action::OpenOverview {} => Self::OpenOverview,
             niri_ipc::Action::CloseOverview {} => Self::CloseOverview,

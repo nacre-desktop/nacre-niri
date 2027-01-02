@@ -37,14 +37,16 @@ On replug, the original stack returns to its output. If another output was
 temporarily showing it, that output returns to its saved stack. When selecting
 a stack already displayed elsewhere, swap the displayed stacks so every
 connected output continues to have a stack and no stack has two owners.
-When a newly connected output has no original stack, it reuses the most
-recently focused hidden stack. If no focus-history entry is available, it
-reuses another hidden stack in registry order, including an unused configured
-stack. The first output still receives the first unassigned configured
-stack when there is no recent use. A new empty stack is created only
-when no hidden stack is available, or only user-named ones restored at startup and not shown
-since. Reuse does not change the selected
-stack's original-output identity.
+An output that is connected beside others and has no original stack gets a new one, with as many
+workspaces as a stack made with `create-stack`. What is hidden stays hidden: it was put away, and
+may not be meant for whoever looks at the new screen. Only a stack that the config declares and
+that was not shown yet goes there instead. The new stack goes away with its output if it is still
+empty and has no name.
+
+An output that is connected when there is no other one shows the most recently focused stack. If no
+focus-history entry is available, it gets the first unassigned configured stack, or another
+hidden one in registry order, except for user-named ones restored at startup and not shown
+since. Reuse does not change the selected stack's original-output identity.
 Workspace-level original-output behavior remains available to upstream explicit
 workspace-to-output actions; stack restoration uses stack identity.
 
@@ -100,7 +102,7 @@ overview.
 
 `create-stack` accepts an optional name and shows the new stack. Without a name it
 is called "Stack" and its place: the fourth one is "Stack 4". A created stack stays while it is empty and
-after the next login, until `remove-stack` deletes it. It starts with as many
+after the next login, until `remove-stack` [deletes](NN0056-stacks-view.md#deleting-a-stack) it. It starts with as many
 workspaces as the config declares for a screen with top-level `workspace` entries, and
 keeps them while they are empty. No two stacks have the same name: a second "Work"
 becomes "Work 2". Without such entries, its workspaces come and go as in niri.

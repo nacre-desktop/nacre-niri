@@ -403,6 +403,8 @@ pub struct Layout<W: LayoutElement> {
     interactive_move: Option<InteractiveMoveState<W>>,
     defer_stack_cleanup: bool,
     stack_recent_use: Vec<u64>,
+    /// Stacks being deleted: they go when their last window has closed, until this time.
+    stacks_closing: Vec<(u64, Duration)>,
     deferred_stack_retention_cleanup: bool,
     /// Ongoing drag-and-drop operation.
     dnd: Option<DndData<W>>,
@@ -451,6 +453,8 @@ pub struct Options {
     pub blur: niri_config::Blur,
     /// The most workspaces the config declares for one screen; new stacks get as many.
     pub declared_workspaces: usize,
+    /// Names of the workspaces that the config declares.
+    pub declared_workspace_names: Vec<String>,
     // Debug flags.
     pub disable_resize_throttling: bool,
     pub disable_transactions: bool,
@@ -767,6 +771,11 @@ impl Options {
                 })
                 .max()
                 .unwrap_or(0),
+            declared_workspace_names: config
+                .workspaces
+                .iter()
+                .map(|ws| ws.name.0.clone())
+                .collect(),
             disable_resize_throttling: config.debug.disable_resize_throttling,
             disable_transactions: config.debug.disable_transactions,
             deactivate_unfocused_windows: config.debug.deactivate_unfocused_windows,
@@ -826,6 +835,7 @@ impl<W: LayoutElement> Layout<W> {
             interactive_move: None,
             defer_stack_cleanup: false,
             stack_recent_use: Vec::new(),
+            stacks_closing: Vec::new(),
             deferred_stack_retention_cleanup: false,
             dnd: None,
             clock,
@@ -877,6 +887,7 @@ impl<W: LayoutElement> Layout<W> {
             interactive_move: None,
             defer_stack_cleanup: false,
             stack_recent_use: Vec::new(),
+            stacks_closing: Vec::new(),
             deferred_stack_retention_cleanup: false,
             dnd: None,
             clock,
@@ -6102,6 +6113,7 @@ impl<W: LayoutElement> Layout<W> {
                 ws.refresh(false, false);
             }
         }
+        self.finish_closing_stacks();
         self.clean_up_stacks();
 
         self.is_active = is_active;
