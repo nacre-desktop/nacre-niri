@@ -764,31 +764,7 @@ impl PersistedStacks {
     }
 }
 
-/// Stacks can share a name, and the file refers to stacks by name. All but the first are saved
-/// with this and a number after the name.
-const SAME_NAME: char = '\u{1f}';
-
-fn name_without_number(saved: &str) -> &str {
-    saved.split(SAME_NAME).next().unwrap_or(saved)
-}
-
 impl<W: super::LayoutElement> super::Layout<W> {
-    /// What the state file calls a stack.
-    fn saved_stack_name(&self, stack: &super::stacks::Stack<W>) -> Option<String> {
-        let name = stack.name.as_ref()?;
-        let before = self
-            .stacks
-            .iter()
-            .take_while(|other| other.id != stack.id)
-            .filter(|other| other.persistent && other.name.as_ref() == Some(name))
-            .count();
-        Some(if before == 0 {
-            name.clone()
-        } else {
-            format!("{name}{SAME_NAME}{}", before + 1)
-        })
-    }
-
     /// Restore saved named stacks before outputs are added. Existing config workspaces are moved
     /// into their saved stack by name, while unnamed saved slots get fresh runtime IDs.
     pub(crate) fn restore_persisted_stacks(&mut self, state: &mut PersistedStacks) -> bool {
@@ -851,7 +827,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
                     .insert((saved.name.clone(), ordinal), workspace.id());
             }
             if let Some(stack) = self.stacks.iter_mut().find(|c| c.id == stack_id) {
-                stack.name = Some(name_without_number(&saved.name).to_owned());
+                stack.name = Some(saved.name.clone());
                 stack.restored = true;
                 stack.configured_name = saved.configured_origin.clone();
                 stack.user_named = saved
@@ -918,7 +894,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
                         screen: screen.as_str().to_owned(),
                         stack: stack.and_then(|id| {
                             let stack = self.stacks.iter().find(|c| c.id == id)?;
-                            self.saved_stack_name(stack).filter(|_| stack.persistent)
+                            stack.name.clone().filter(|_| stack.persistent)
                         }),
                     })
                     .collect(),
@@ -984,7 +960,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
             .iter()
             .filter(|stack| stack.persistent)
             .filter_map(|stack| {
-                let name = self.saved_stack_name(stack)?;
+                let name = stack.name.clone()?;
                 let active_id = self.stack_active_workspace(stack.id);
                 let workspaces_with_ids: Vec<_> = self
                     .stack_workspaces(stack.id)
@@ -1033,7 +1009,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
         let stack = self
             .stacks
             .iter()
-            .find(|stack| self.saved_stack_name(stack).as_deref() == Some(stack_name))?;
+            .find(|stack| stack.name.as_deref() == Some(stack_name))?;
         if let PersistedWorkspaceRef::Ordinal(index) = workspace {
             if let Some(id) = state
                 .runtime_workspace_ids
@@ -1064,7 +1040,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
         workspace_id: super::workspace::WorkspaceId,
     ) -> Option<(String, PersistedWorkspaceRef)> {
         for stack in &self.stacks {
-            let Some(name) = self.saved_stack_name(stack) else {
+            let Some(name) = stack.name.clone() else {
                 continue;
             };
             if !stack.persistent {
@@ -1094,7 +1070,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
     ) -> HashMap<WorkspaceId, (String, PersistedWorkspaceRef)> {
         let mut locations = HashMap::new();
         for stack in self.stacks.iter().filter(|stack| stack.persistent) {
-            let Some(name) = self.saved_stack_name(stack) else {
+            let Some(name) = stack.name.clone() else {
                 continue;
             };
             let active_id = self.stack_active_workspace(stack.id);
@@ -1121,7 +1097,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
     pub(crate) fn refresh_persisted_workspace_ids(&self, state: &mut PersistedStacks) {
         state.runtime_workspace_ids.clear();
         for stack in self.stacks.iter().filter(|c| c.persistent) {
-            let Some(name) = self.saved_stack_name(stack) else {
+            let Some(name) = stack.name.clone() else {
                 continue;
             };
             let active_id = self.stack_active_workspace(stack.id);

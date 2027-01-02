@@ -540,11 +540,60 @@ fn a_new_stack_gets_a_name_and_stays_while_it_is_empty() {
     assert_eq!(layout.persisted_stack_snapshot().len(), 3);
 
     assert!(rename(&mut layout, second, Some("Work")));
-    let labels = [home, stack, second].map(|id| layout.stack_label(id).replace('\u{2002}', " "));
-    assert_eq!(labels, ["1 Stack", "2 Stack", "3 Work"]);
+    let labels = [home, stack, second].map(|id| layout.stack_label(id));
+    assert_eq!(labels, ["Stack 1", "Stack 2", "Work"]);
 
     assert!(layout.remove_stack(Some(&WorkspaceReference::Id(stack))));
     assert_eq!(name(&layout, stack), None);
+    layout.verify_invariants();
+}
+
+#[test]
+fn a_stack_cannot_take_the_automatic_name_of_another_place() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let labels = |layout: &Layout<TestWindow>| -> Vec<_> {
+        let stacks = layout.stacks();
+        stacks.iter().map(|s| layout.stack_label(s.id)).collect()
+    };
+    let first = shown(&layout, "output1");
+    let second = layout.create_stack(None);
+    layout.create_stack(None);
+    assert_eq!(labels(&layout), ["Stack 1", "Stack 2", "Stack 3"]);
+
+    // The place of a stack that does not exist yet stays free for it, in each way to rename.
+    assert!(layout.set_stack_name(&WorkspaceReference::Id(second), Some("stack4".into())));
+    assert_eq!(labels(&layout), ["Stack 1", "Stack 2", "Stack 3"]);
+    layout.toggle_stacks_view();
+    layout.start_stack_rename(Some(second));
+    for c in "Stack 4".chars() {
+        layout.edit_stack_name(StackNameEdit::Insert(c));
+    }
+    layout.edit_stack_name(StackNameEdit::Commit);
+    layout.cancel_stacks_view();
+    let fourth = layout.create_stack(None);
+    assert_eq!(
+        labels(&layout),
+        ["Stack 1", "Stack 2", "Stack 3", "Stack 4"]
+    );
+    let fifth = layout.create_stack(Some("Stack 2".into()));
+    assert_eq!(layout.stack_label(fifth), "Stack 5");
+    layout.verify_invariants();
+
+    // The name shown is the one that finds a stack, also after another one went away.
+    assert!(layout.remove_stack(Some(&WorkspaceReference::Id(second))));
+    assert_eq!(
+        labels(&layout),
+        ["Stack 1", "Stack 2", "Stack 3", "Stack 4"]
+    );
+    layout.focus_stack(&WorkspaceReference::Id(first));
+    layout.focus_stack(&WorkspaceReference::Name("Stack 3".into()));
+    assert_eq!(shown(&layout, "output1"), fourth);
+
+    // All of them are saved, each under a name of its own.
+    let saved = layout.persisted_stack_snapshot();
+    let names: std::collections::HashSet<_> = saved.iter().map(|stack| &stack.name).collect();
+    assert_eq!(names.len(), saved.len());
     layout.verify_invariants();
 }
 
@@ -657,7 +706,7 @@ fn hiding_last_window_keeps_persistent_slot_with_empty_workspace_above_first() {
 #[test]
 fn restored_persistent_slot_survives_workspace_move_and_scratchpad_hide() {
     let mut options = Options::default();
-    options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
+    options.layout.stacks.names = vec!["desk2".into(), "desk3".into()];
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     check_ops_on_layout(
         &mut layout,
@@ -702,7 +751,7 @@ fn restored_persistent_slot_survives_workspace_move_and_scratchpad_hide() {
 fn layout_with_unnamed_desk_during_workspace_switch() -> (Layout<TestWindow>, u64) {
     let mut options = Options::default();
     options.layout.stacks.enabled = true;
-    options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
+    options.layout.stacks.names = vec!["desk2".into(), "desk3".into()];
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     check_ops_on_layout(
         &mut layout,
@@ -1478,7 +1527,7 @@ fn operation_generator_does_not_duplicate_detached_window_ids() {
 #[test]
 fn naming_workspace_by_id_updates_its_owning_monitor_boundaries() {
     let mut options = Options::default();
-    options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
+    options.layout.stacks.names = vec!["desk2".into(), "desk3".into()];
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     check_ops_on_layout(
         &mut layout,
@@ -1518,7 +1567,7 @@ proptest! {
     #[test]
     fn stack_operations_preserve_invariants(ops in prop::collection::vec(any::<Op>(), 0..100)) {
         let mut options = Options::default();
-        options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
+        options.layout.stacks.names = vec!["desk2".into(), "desk3".into()];
         let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
         // Start with a visible output, a hidden populated stack, and a persistent empty
         // stack. Unplugging the first output detaches both stacks while the second
@@ -1561,7 +1610,7 @@ proptest! {
 }
 
 #[test]
-fn stack_rename_persists_empty_named_stack_and_allows_duplicates() {
+fn stack_rename_persists_empty_named_stack_and_keeps_names_apart() {
     let mut options = Options::default();
     options.layout.stacks.enabled = true;
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
@@ -1578,7 +1627,8 @@ fn stack_rename_persists_empty_named_stack_and_allows_duplicates() {
         Some("research")
     );
     assert!(layout.set_stack_name(&WorkspaceReference::Id(created), Some("work".into())));
-    assert!(layout.set_stack_name(&WorkspaceReference::Index(1), Some("work".into())));
+    assert!(layout.set_stack_name(&WorkspaceReference::Index(1), Some("Work".into())));
+    assert_eq!(layout.stacks()[0].name.as_deref(), Some("Work 2"));
     layout.verify_invariants();
     assert!(layout.set_stack_name(&WorkspaceReference::Id(created), Some("  ".into())));
     assert!(layout.stacks().iter().any(|c| c.id == created));
@@ -1614,7 +1664,8 @@ fn renamed_config_stack_keeps_origin_and_runtime_name_without_duplicates() {
     assert_eq!(layout.create_stack(Some("work".into())), configured);
 
     let another = layout.create_stack(Some("personal".into()));
-    assert!(!layout.set_stack_name(&WorkspaceReference::Id(another), Some("work".into())));
+    assert!(layout.set_stack_name(&WorkspaceReference::Id(another), Some("work".into())));
+    assert_eq!(layout.stack_label(another), "work 2");
 
     config.layout.stacks.names.clear();
     layout.update_config(&config);
@@ -1732,6 +1783,125 @@ fn the_plain_overview_shows_one_stack_and_the_others_come_in_from_the_sides() {
 }
 
 #[test]
+fn each_overview_key_shows_its_own_view_and_then_goes_back() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let output = layout.outputs().next().unwrap().clone();
+    let home = shown(&layout, "output1");
+    let other = layout.create_stack(None);
+    layout.focus_stack(&WorkspaceReference::Id(home));
+    let later = |layout: &mut Layout<TestWindow>| {
+        let now = layout.clock.now_unadjusted();
+        settle(layout, now.as_secs() + 5);
+    };
+    later(&mut layout);
+    let plain = layout.options.overview.zoom;
+    let view = |layout: &mut Layout<TestWindow>| {
+        later(layout);
+        layout.verify_invariants();
+        assert_eq!(layout.stacks_view_is_shown(), layout.stacks_view_is_open());
+        match (layout.is_overview_open(), layout.stacks_view_is_open()) {
+            (false, _) => "workspace",
+            (true, false) => "overview",
+            (true, true) => "stacks",
+        }
+    };
+
+    layout.toggle_overview();
+    assert_eq!(view(&mut layout), "overview");
+    layout.toggle_stacks_view();
+    assert_eq!(view(&mut layout), "stacks");
+
+    // The plain overview is the one of the stack in the middle. Nothing jumps on the way.
+    layout.focus_stack(&WorkspaceReference::Id(other));
+    later(&mut layout);
+    let before = (layout.overview_zoom(), columns_on(&layout, &output));
+    layout.toggle_overview();
+    assert_eq!(
+        before,
+        (layout.overview_zoom(), columns_on(&layout, &output))
+    );
+    assert_eq!(view(&mut layout), "overview");
+    assert_eq!(shown(&layout, "output1"), other);
+    assert!((layout.overview_zoom() - plain).abs() < 0.001);
+    layout.toggle_overview();
+    assert_eq!(view(&mut layout), "workspace");
+
+    for back in [
+        Layout::toggle_stacks_view,
+        Layout::cancel_stacks_view,
+        |layout: &mut Layout<TestWindow>| assert!(layout.close_overview()),
+    ] {
+        layout.toggle_stacks_view();
+        assert_eq!(view(&mut layout), "stacks");
+        back(&mut layout);
+        assert_eq!(view(&mut layout), "workspace");
+    }
+}
+
+#[test]
+fn the_plain_overview_opens_while_the_stacks_view_closes() {
+    let mut layout = enabled_layout();
+    Op::AddOutput(1).apply(&mut layout);
+    let output = layout.outputs().next().unwrap().clone();
+    for _ in 0..2 {
+        layout.create_stack(None);
+    }
+    let advance = |layout: &mut Layout<TestWindow>, ms| {
+        let now = layout.clock.now_unadjusted() + Duration::from_millis(ms);
+        layout.clock.set_unadjusted(now);
+        layout.advance_animations();
+    };
+    let plain = layout.options.overview.zoom;
+    for quickly in [false, true] {
+        layout.toggle_stacks_view();
+        advance(&mut layout, 5000);
+        assert!(layout.stacks_view_is_open());
+        let all = layout.overview_zoom();
+        assert!(all < plain);
+        layout.close_overview();
+        advance(&mut layout, 40);
+        assert!(layout.stacks_view_is_shown());
+
+        // Nothing jumps when it opens again, and it ends as if the other view had never been there.
+        let before = (layout.overview_zoom(), columns_on(&layout, &output));
+        layout.toggle_overview();
+        assert!(layout.is_overview_open() && !layout.stacks_view_is_open());
+        let after = (layout.overview_zoom(), columns_on(&layout, &output));
+        assert!((before.0 - after.0).abs() < 0.001);
+        assert_eq!(before.1, after.1);
+        layout.verify_invariants();
+        if quickly {
+            // The view of all stacks can come back on the way, too.
+            advance(&mut layout, 40);
+            layout.toggle_stacks_view();
+            advance(&mut layout, 5000);
+            assert!(layout.stacks_view_is_open());
+            assert!((layout.overview_zoom() - all).abs() < 0.001);
+            layout.close_overview();
+            advance(&mut layout, 40);
+            layout.overview_gesture_begin();
+            assert!(!layout.stacks_view_is_open());
+            layout.overview_gesture_end();
+        } else {
+            advance(&mut layout, 5000);
+            assert!(!layout.stacks_view_is_shown());
+            assert!((layout.overview_zoom() - plain).abs() < 0.001);
+            assert_eq!(columns_on(&layout, &output).len(), 1);
+            assert!(!layout.are_animations_ongoing(None));
+            layout.toggle_overview();
+        }
+        advance(&mut layout, 5000);
+        if layout.is_overview_open() {
+            layout.toggle_overview();
+            advance(&mut layout, 5000);
+        }
+        assert!(!layout.stacks_view_is_shown());
+        layout.verify_invariants();
+    }
+}
+
+#[test]
 fn the_plain_overview_keeps_its_zoom_and_can_zoom_out_to_the_stacks() {
     let mut layout = enabled_layout();
     Op::AddOutput(1).apply(&mut layout);
@@ -1755,11 +1925,14 @@ fn the_plain_overview_keeps_its_zoom_and_can_zoom_out_to_the_stacks() {
     settle(&mut layout, 15);
     assert!(layout.overview_zoom() < three);
 
-    layout.toggle_overview();
-    settle(&mut layout, 20);
-    layout.toggle_overview();
-    settle(&mut layout, 25);
-    assert!((layout.overview_zoom() - normal).abs() < 0.001);
+    // Back to the plain one, directly and after closing it.
+    for seconds in [20, 30] {
+        layout.toggle_overview();
+        settle(&mut layout, seconds);
+        assert!((layout.overview_zoom() - normal).abs() < 0.001);
+        layout.close_overview();
+        settle(&mut layout, seconds + 5);
+    }
 }
 
 #[test]

@@ -6,6 +6,10 @@ zoom and shows only the current stack: other stacks and the scratchpad are drawn
 alone. Used while the overview is open, the action zooms out from there without a jump, and
 the other stacks come in from the sides.
 
+Each of the two actions shows its own view, and goes back to the workspace when used again there.
+From this view, `toggle-overview` zooms in to the plain overview of the middle stack, while the other
+stacks go out at the sides. That also happens while this view is closing.
+
 The shown stack stays in the middle, the next ones are to its right and the previous ones
 to its left. A switch slides by one preview instead of a whole output. Steps in quick
 succession make one movement: each continues from where the previews are, at their speed.
@@ -35,8 +39,10 @@ Keys in this view. Those at the bottom of it can be clicked too:
 | S | Move every screen's stack one screen on, with two or more screens |
 | Escape | Back to the stack the view was opened from |
 
-Names follow the stack's number, the one `focus-stack 2` uses: "1 Stack", "2 Work". A default
-name such as "Stack 3" shows without its own number. Names and buttons take their colors from the active
+A stack without a name of its own is called "Stack" and its place, the number `focus-stack 2` uses. So
+"Stack 4" is always the fourth one, and cannot be given to another stack. No two stacks have the same
+name: a second "Work" becomes "Work 2". The dashes under a name show its place, as in Nacre's bar.
+Names and buttons take their colors from the active
 window border (`layout { border { active-color } }`), or the focus ring when the border is off.
 A thin line in the same color surrounds the workspaces of the shown stack, and a faint one the others.
 

@@ -935,17 +935,23 @@ enum Op {
     },
 }
 
+/// Names of their own, and one that stacks get automatically.
+fn stack_name(id: usize) -> String {
+    if id == 5 {
+        "stack5".into()
+    } else {
+        format!("desk{id}")
+    }
+}
+
 impl Op {
     fn apply(self, layout: &mut Layout<TestWindow>) {
         match self {
             Op::CreateStack(name) => {
-                layout.create_stack(name.map(|id| format!("stack{id}")));
+                layout.create_stack(name.map(stack_name));
             }
             Op::RenameStack { reference, name } => {
-                layout.set_stack_name(
-                    &WorkspaceReference::Index(reference),
-                    name.map(|id| format!("stack{id}")),
-                );
+                layout.set_stack_name(&WorkspaceReference::Index(reference), name.map(stack_name));
             }
             Op::RestoreStackState => {
                 let mut persisted = crate::layout::stack_persistence::PersistedStacks::empty();
@@ -976,7 +982,7 @@ impl Op {
                 layout.focus_stack(&WorkspaceReference::Index(index));
             }
             Op::FocusStackByName(index) => {
-                layout.focus_stack(&WorkspaceReference::Name(format!("stack{index}")));
+                layout.focus_stack(&WorkspaceReference::Name(stack_name(index)));
             }
             Op::FocusStackById(index) => {
                 let stacks = layout.stacks();
@@ -1009,7 +1015,7 @@ impl Op {
                 layout.move_window_to_stack(&WorkspaceReference::Index(index));
             }
             Op::MoveWindowToStackByName(index) => {
-                layout.move_window_to_stack(&WorkspaceReference::Name(format!("stack{index}")));
+                layout.move_window_to_stack(&WorkspaceReference::Name(stack_name(index)));
             }
             Op::MoveWindowToStackById(index) => {
                 let stacks = layout.stacks();

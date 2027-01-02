@@ -99,11 +99,11 @@ switch stacks on the pointer's output, while vertical swipes continue to open th
 overview.
 
 `create-stack` accepts an optional name and shows the new stack. Without a name it
-becomes "Stack 2", "Stack 3" and so on. A created stack stays while it is empty and
+is called "Stack" and its place: the fourth one is "Stack 4". A created stack stays while it is empty and
 after the next login, until `remove-stack` deletes it. It starts with as many
 workspaces as the config declares for a screen with top-level `workspace` entries, and
-keeps them while they are empty. Stacks can share a name, in which case a name refers to the
-first one. Without such entries, its workspaces come and go as in niri.
+keeps them while they are empty. No two stacks have the same name: a second "Work"
+becomes "Work 2". Without such entries, its workspaces come and go as in niri.
 `focus-stack` and `move-window-to-stack` accept a one-based index or name;
 IPC references additionally support stable IDs. Next/previous wrap in stack
 order. Invalid references are harmless. Moving a window preserves its tile state.

@@ -4884,6 +4884,9 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn overview_gesture_begin(&mut self) {
+        if !self.overview_open {
+            self.leave_stacks_view();
+        }
         self.overview_open = true;
 
         let value = self.overview_progress.take().map_or(0., |p| p.value());
@@ -5800,7 +5803,21 @@ impl<W: LayoutElement> Layout<W> {
         }
     }
 
+    /// Show the plain overview, also from the view of all stacks, or go back from it.
     pub fn toggle_overview(&mut self) {
+        if self.stacks_view_is_open() {
+            self.leave_stacks_view();
+            self.set_monitors_overview_state();
+            return;
+        }
+        if !self.overview_open {
+            // Still closing, it would come back in place of the plain overview.
+            self.leave_stacks_view();
+        }
+        self.open_or_close_overview();
+    }
+
+    fn open_or_close_overview(&mut self) {
         self.overview_open = !self.overview_open;
         if self.overview_open {
             self.stack_overview.clear();
@@ -5834,7 +5851,7 @@ impl<W: LayoutElement> Layout<W> {
             return false;
         }
 
-        self.toggle_overview();
+        self.open_or_close_overview();
         true
     }
 
@@ -5843,7 +5860,7 @@ impl<W: LayoutElement> Layout<W> {
         if let Some(mon) = self.active_monitor() {
             mon.activate_workspace_with_anim_config(ws_idx, Some(config));
         }
-        self.toggle_overview();
+        self.open_or_close_overview();
     }
 
     pub fn start_open_animation_for_window(&mut self, window: &W::Id) {

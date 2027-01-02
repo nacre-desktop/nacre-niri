@@ -665,7 +665,7 @@ impl State {
                     StacksControl::Rename => Action::StartStackRename,
                     StacksControl::Remove => Action::RemoveStack(None),
                     StacksControl::RotateScreens => Action::RotateStacksNext,
-                    StacksControl::Open => Action::ToggleOverview,
+                    StacksControl::Open => Action::CloseOverview,
                     StacksControl::Back => Action::CancelStacksView,
                 },
                 false,
@@ -5290,7 +5290,7 @@ fn hardcoded_overview_bind(raw: Keysym, mods: ModifiersState, stacks: bool) -> O
         }
         Keysym::Escape | Keysym::Return => {
             repeat = false;
-            Action::ToggleOverview
+            Action::CloseOverview
         }
         Keysym::Left => Action::FocusColumnLeft,
         Keysym::Right => Action::FocusColumnRight,

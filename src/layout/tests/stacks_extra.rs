@@ -362,7 +362,7 @@ fn unconfiguring_persisted_empty_stack_during_workspace_switch_collapses_boundar
     // sequence adds output1. Keep the no-rotation control alongside the regression.
     for rotate in [false, true] {
         let mut options = Options::default();
-        options.layout.stacks.names = vec!["stack2".into(), "stack3".into()];
+        options.layout.stacks.names = vec!["desk2".into(), "desk3".into()];
         let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
         check_ops_on_layout(
             &mut layout,
