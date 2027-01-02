@@ -832,6 +832,20 @@ impl<W: LayoutElement> Layout<W> {
         }
         self.restore_arrangement(before, in_use);
         self.flush_deferred_stack_retention();
+        self.update_hidden_stack_sizes();
+    }
+
+    /// Hidden stacks are drawn in the stacks view, at the size they would be shown at.
+    pub(super) fn update_hidden_stack_sizes(&mut self) {
+        let Some(fallback) = self.active_output().cloned() else {
+            return;
+        };
+        let outputs: Vec<_> = self.outputs().cloned().collect();
+        for stack in &mut self.stacks {
+            for workspace in &mut stack.workspaces {
+                workspace.update_hidden_size(&outputs, &fallback);
+            }
+        }
     }
 
     pub(super) fn remove_stack_output(&mut self, output: &Output) {

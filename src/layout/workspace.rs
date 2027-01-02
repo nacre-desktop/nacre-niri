@@ -60,6 +60,9 @@ pub struct Workspace<W: LayoutElement> {
     /// disconnection, it may remain pointing to the disconnected output.
     pub(super) original_output: OutputId,
 
+    /// The output whose size this workspace has, kept while it is on none.
+    sized_for: Option<OutputId>,
+
     /// Current output of this workspace.
     output: Option<Output>,
 
@@ -274,6 +277,7 @@ impl<W: LayoutElement> Workspace<W> {
             floating,
             floating_is_active: FloatingActive::No,
             original_output,
+            sized_for: Some(OutputId::new(&output)),
             scale,
             transform: output.current_transform(),
             view_size,
@@ -344,6 +348,7 @@ impl<W: LayoutElement> Workspace<W> {
             scale,
             transform: Transform::Normal,
             original_output,
+            sized_for: None,
             view_size,
             working_area,
             shadow: Shadow::new(shadow_config),
@@ -572,7 +577,27 @@ impl<W: LayoutElement> Workspace<W> {
 
     pub fn update_output_size(&mut self) {
         self.overview_revision = self.overview_revision.wrapping_add(1);
-        let output = self.output.as_ref().unwrap();
+        let output = self.output.clone().unwrap();
+        self.take_size_of(&output);
+    }
+
+    /// Keep a workspace on no output at the size of the one it was on, or of `fallback` when it
+    /// was on none of `outputs`. Without it, a stack restored at login would stay at a made-up size
+    /// until it is shown.
+    pub(super) fn update_hidden_size(&mut self, outputs: &[Output], fallback: &Output) {
+        if self.output.is_some() {
+            return;
+        }
+        let was_on = |output: &&Output| self.sized_for.as_ref().is_some_and(|o| o.matches(output));
+        let output = outputs.iter().find(was_on).unwrap_or(fallback).clone();
+        self.take_size_of(&output);
+    }
+
+    fn take_size_of(&mut self, output: &Output) {
+        let id = OutputId::new(output);
+        if self.sized_for.as_ref() != Some(&id) {
+            self.sized_for = Some(id);
+        }
         let scale = output.current_scale();
         let transform = output.current_transform();
         let view_size = output_size(output);
@@ -587,13 +612,13 @@ impl<W: LayoutElement> Workspace<W> {
         size: Size<f64, Logical>,
         working_area: Rectangle<f64, Logical>,
     ) {
-        self.overview_revision = self.overview_revision.wrapping_add(1);
         let scale_transform_changed = self.transform != transform
             || self.scale.integer_scale() != scale.integer_scale()
             || self.scale.fractional_scale() != scale.fractional_scale();
         if !scale_transform_changed && self.view_size == size && self.working_area == working_area {
             return;
         }
+        self.overview_revision = self.overview_revision.wrapping_add(1);
 
         let fractional_scale_changed = self.scale.fractional_scale() != scale.fractional_scale();
 

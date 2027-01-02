@@ -47,7 +47,7 @@ fn windows_of_a_hidden_stack_draw_at_full_speed_while_its_preview_shows() {
     f.double_roundtrip(id);
 
     // How many of ten quick frames the window gets to draw.
-    let mut drawn = |f: &mut Fixture| {
+    let drawn = |f: &mut Fixture| {
         (0..10)
             .filter(|_| {
                 let window = f.client(id).window(&surface);

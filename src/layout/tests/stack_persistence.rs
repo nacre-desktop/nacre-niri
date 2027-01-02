@@ -395,3 +395,64 @@ fn stacks_with_the_same_name_are_saved_and_restored_apart() {
     }
     next.verify_invariants();
 }
+
+#[test]
+fn stacks_restored_before_any_output_have_the_size_of_the_screen() {
+    let saved = |name: &str| PersistedStack {
+        name: name.into(),
+        configured_origin: None,
+        original_output: None,
+        active_workspace: 0,
+        workspaces: vec![PersistedWorkspace {
+            name: None,
+            retain_empty: true,
+        }],
+    };
+    let mut state = PersistedStacks::empty();
+    state.stacks = vec![saved("Work"), saved("Music")];
+    let mut layout: Layout<TestWindow> =
+        Layout::with_options(Clock::with_time(Duration::ZERO), Options::default());
+    assert!(layout.restore_persisted_stacks(&mut state));
+    Op::AddOutput(1).apply(&mut layout);
+    let output = layout.outputs().next().unwrap().clone();
+
+    let check = |layout: &mut Layout<TestWindow>, width: u16, height: u16| {
+        output.change_current_state(
+            Some(Mode {
+                size: Size::from((i32::from(width), i32::from(height))),
+                refresh: 60_000,
+            }),
+            None,
+            None,
+            None,
+        );
+        layout.update_output_size(&output);
+        let size = Size::from((f64::from(width), f64::from(height)));
+        for stack in layout.stacks() {
+            for workspace in layout.stack_workspaces(stack.id) {
+                assert_eq!(workspace.view_size(), size, "{:?}", stack.name);
+            }
+        }
+    };
+    check(&mut layout, 1920, 1200);
+    layout.toggle_stacks_view();
+    layout
+        .clock
+        .set_unadjusted(layout.clock.now_unadjusted() + Duration::from_secs(10));
+    layout.advance_animations();
+    let previews = layout.stack_previews(&output);
+    assert!(previews.len() >= 2);
+    let first = previews[0].geometry.size;
+    assert!(previews.iter().all(|p| p.geometry.size == first));
+    let shown = layout
+        .monitor_for_output(&output)
+        .unwrap()
+        .workspaces_render_geo()
+        .next()
+        .unwrap()
+        .size;
+    assert!((shown.w - first.w).abs() < 1. && (shown.h - first.h).abs() < 1.);
+    // A new resolution reaches the hidden stacks, too.
+    check(&mut layout, 2560, 1440);
+    layout.verify_invariants();
+}
