@@ -34,6 +34,7 @@ Keys in this view. Those at the bottom of it can be clicked too:
 Names follow the stack's number, the one `focus-stack 2` uses: "1 Stack", "2 Work". A default
 name such as "Stack 3" shows without its own number. Names and buttons take their colors from the active
 window border (`layout { border { active-color } }`), or the focus ring when the border is off.
+A thin line in the same color surrounds the workspaces of the shown stack, and a faint one the others.
 
 Windows can be dragged between stacks here. A stack dragged by its name trades places with the
 one it is dropped on, also on another screen. Dropped anywhere else on another screen, it trades

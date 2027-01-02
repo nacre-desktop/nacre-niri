@@ -412,7 +412,8 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
                         }
                         crate::layout::StackOverviewRenderElement::Label(_)
                         | crate::layout::StackOverviewRenderElement::Shadow(_)
-                        | crate::layout::StackOverviewRenderElement::InsertHint(_) => {}
+                        | crate::layout::StackOverviewRenderElement::InsertHint(_)
+                        | crate::layout::StackOverviewRenderElement::Outline(_) => {}
                     }
                 } else {
                     match element {
