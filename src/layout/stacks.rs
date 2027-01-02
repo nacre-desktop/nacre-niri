@@ -264,12 +264,12 @@ impl<W: LayoutElement> Layout<W> {
         else {
             return false;
         };
+        // Stacks can share a name; only the names declared in the config stay with their stack.
         if name.as_ref().is_some_and(|name| {
-            self.stacks.iter().enumerate().any(|(i, stack)| {
-                i != index
-                    && (stack.name.as_ref() == Some(name)
-                        || stack.configured_name.as_ref() == Some(name))
-            })
+            self.stacks
+                .iter()
+                .enumerate()
+                .any(|(i, stack)| i != index && stack.configured_name.as_ref() == Some(name))
         }) {
             return false;
         }

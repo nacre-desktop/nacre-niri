@@ -496,13 +496,11 @@ fn typing_a_name_in_the_stacks_view() {
     assert_eq!(name(&layout).as_deref(), Some("Blåbæ"));
     assert!(!layout.is_renaming_stack());
 
-    // A name that is taken is not accepted, and typing goes on.
+    // Another stack can have the same name.
     layout.start_stack_rename(None);
     type_name(&mut layout, "s2");
-    assert!(!layout.edit_stack_name(StackNameEdit::Commit));
-    assert!(layout.is_renaming_stack());
-    layout.edit_stack_name(StackNameEdit::Cancel);
-    assert_eq!(name(&layout).as_deref(), Some("Blåbæ"));
+    assert!(layout.edit_stack_name(StackNameEdit::Commit));
+    assert_eq!(layout.stacks()[0].name, layout.stacks()[1].name);
 
     // Nothing typed removes the name; closing the view forgets what was being typed.
     layout.start_stack_rename(None);
@@ -512,6 +510,43 @@ fn typing_a_name_in_the_stacks_view() {
     layout.start_stack_rename(None);
     layout.toggle_stacks_view();
     assert!(!layout.is_renaming_stack());
+}
+
+#[test]
+fn moving_the_caret_while_typing_a_name() {
+    use StackNameEdit::*;
+    let mut layout = stacks_view(2);
+    layout.start_stack_rename(None);
+    type_name(&mut layout, "Wrøk");
+    for edit in [Left, Backspace, Left, Insert('o'), Commit] {
+        layout.edit_stack_name(edit);
+    }
+    assert_eq!(layout.stacks()[0].name.as_deref(), Some("Work"));
+
+    // The arrows leave the selected name without replacing it, and stop at its ends.
+    layout.start_stack_rename(None);
+    for edit in [
+        Left,
+        Left,
+        Insert('>'),
+        End,
+        Right,
+        Delete,
+        Insert('!'),
+        Home,
+        Delete,
+    ] {
+        layout.edit_stack_name(edit);
+    }
+    assert!(layout.edit_stack_name(Commit));
+    assert_eq!(layout.stacks()[0].name.as_deref(), Some("Work!"));
+
+    // Delete removes a selected name as Backspace does.
+    layout.start_stack_rename(None);
+    layout.edit_stack_name(Delete);
+    type_name(&mut layout, "New");
+    assert!(layout.edit_stack_name(Commit));
+    assert_eq!(layout.stacks()[0].name.as_deref(), Some("New"));
 }
 
 #[test]

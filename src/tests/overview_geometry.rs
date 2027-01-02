@@ -7,9 +7,10 @@ use niri_config::Config;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::element::Element as _;
-use smithay::utils::{Rectangle, Scale, Transform};
+use smithay::utils::{Point, Rectangle, Scale, Transform};
 
 use super::Fixture;
+use crate::layout::{StackNameEdit, StacksHit};
 use crate::niri::{Niri, OutputRenderElements};
 use crate::render_helpers::{render_to_vec as render_pixels, RenderCtx, RenderTarget};
 
@@ -1003,6 +1004,7 @@ fn egl_stacks_view_draws_every_stack() {
         }
     }
     let first = fixture.niri().layout.stacks()[0].id;
+    let second = fixture.niri().layout.stacks()[1].id;
     fixture
         .niri()
         .layout
@@ -1023,7 +1025,10 @@ fn egl_stacks_view_draws_every_stack() {
             fixture.niri().layout.focus_stack_next();
         }
         if name == "renaming" {
-            fixture.niri().layout.start_stack_rename(Some(first + 1));
+            fixture.niri().layout.start_stack_rename(Some(second));
+            for edit in [StackNameEdit::Left, StackNameEdit::Right] {
+                fixture.niri().layout.edit_stack_name(edit);
+            }
         } else {
             fixture.niri().layout.cancel_stack_rename();
         }
@@ -1059,6 +1064,32 @@ fn egl_stacks_view_draws_every_stack() {
                 .filter(|p| (0..3).all(|i| (i32::from(p[i]) - want[i]).abs() < 6))
                 .count();
             assert!(drawn > 2_000, "{name}: {want:?} covers {drawn} pixels");
+        }
+        if name == "renaming" {
+            // A click puts the caret where it lands: the ends and the middle of the name.
+            let output = fixture.niri_output(1);
+            let layout = &mut fixture.niri().layout;
+            let hit = Some(StacksHit::Name(second));
+            let (mut left, mut right, mut row) = (f64::MAX, 0_f64, 0_f64);
+            for y in (0..1080).step_by(8) {
+                for x in 0..1920 {
+                    let pos = Point::from((f64::from(x), f64::from(y)));
+                    if layout.stacks_hit(&output, pos) == hit {
+                        (left, right, row) = (left.min(pos.x), right.max(pos.x), pos.y);
+                    }
+                }
+            }
+            assert!(left < right);
+            for x in [right, (left + right) / 2., left] {
+                assert!(layout.place_stack_name_caret(&output, Point::from((x, row))));
+                layout.edit_stack_name(StackNameEdit::Insert('-'));
+            }
+            assert!(!layout.place_stack_name_caret(&output, Point::from((left - 9., row))));
+            assert!(layout.edit_stack_name(StackNameEdit::Commit));
+            let typed = layout.stacks()[1].name.clone().unwrap();
+            assert!(typed.starts_with("-W") && typed.ends_with("k-"), "{typed}");
+            assert_eq!(typed.matches('-').count(), 3);
+            assert_eq!(typed.replace('-', ""), "Work");
         }
     }
 }

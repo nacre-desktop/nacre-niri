@@ -350,3 +350,48 @@ fn add_output(layout: &mut Layout<TestWindow>) {
     });
     layout.add_output(output, None);
 }
+
+#[test]
+fn stacks_with_the_same_name_are_saved_and_restored_apart() {
+    let mut layout: Layout<TestWindow> =
+        Layout::with_options(Clock::with_time(Duration::ZERO), Options::default());
+    Op::AddOutput(1).apply(&mut layout);
+    let mut windows = Vec::new();
+    for window in 1..=3 {
+        let id = layout.create_stack(None);
+        for _ in 0..window {
+            windows.push(());
+            Op::AddWindow {
+                params: TestWindowParams::new(windows.len()),
+            }
+            .apply(&mut layout);
+            layout.switch_workspace_down();
+        }
+        assert!(layout.set_stack_name(&WorkspaceReference::Id(id), Some("Work".into())));
+    }
+    let saved = layout.persisted_stack_snapshot();
+    let counts = |stacks: &[PersistedStack]| -> Vec<_> {
+        stacks.iter().map(|stack| stack.workspaces.len()).collect()
+    };
+    let names: std::collections::HashSet<_> = saved.iter().map(|stack| &stack.name).collect();
+    assert_eq!(names.len(), 3);
+
+    let mut state = PersistedStacks::empty();
+    state.stacks = saved.clone();
+    let mut next: Layout<TestWindow> =
+        Layout::with_options(Clock::with_time(Duration::ZERO), Options::default());
+    assert!(next.restore_persisted_stacks(&mut state));
+    let shown: Vec<_> = next.stacks().into_iter().filter_map(|s| s.name).collect();
+    assert_eq!(shown, ["Work", "Work", "Work"]);
+    assert_eq!(counts(&next.persisted_stack_snapshot()), counts(&saved));
+    // A window route keeps to its own stack.
+    for stack in &saved {
+        let first = PersistedWorkspaceRef::Ordinal(0);
+        let workspace = next.persisted_workspace_id(&state, &stack.name, &first);
+        let location = next
+            .persisted_workspace_location(workspace.unwrap())
+            .unwrap();
+        assert_eq!(location.0, stack.name);
+    }
+    next.verify_invariants();
+}

@@ -560,6 +560,11 @@ impl State {
                         Keysym::Escape => Some(StackNameEdit::Cancel),
                         Keysym::Return | Keysym::KP_Enter => Some(StackNameEdit::Commit),
                         Keysym::BackSpace => Some(StackNameEdit::Backspace),
+                        Keysym::Delete | Keysym::KP_Delete => Some(StackNameEdit::Delete),
+                        Keysym::Left | Keysym::KP_Left => Some(StackNameEdit::Left),
+                        Keysym::Right | Keysym::KP_Right => Some(StackNameEdit::Right),
+                        Keysym::Home | Keysym::KP_Home => Some(StackNameEdit::Home),
+                        Keysym::End | Keysym::KP_End => Some(StackNameEdit::End),
                         _ => modified
                             .key_char()
                             .filter(|c| !c.is_control())
@@ -570,6 +575,7 @@ impl State {
                             this.ipc_refresh_layout();
                         }
                         this.niri.queue_redraw_all();
+                        this.start_stack_name_repeat(edit);
                     }
                     this.niri.suppressed_keys.insert(key_code);
                     return FilterResult::Intercept(None);
@@ -637,6 +643,11 @@ impl State {
         let (output, pos) = self.niri.output_under(location)?;
         let output = output.clone();
         let hit = self.niri.layout.stacks_hit(&output, pos);
+        if self.niri.layout.place_stack_name_caret(&output, pos) {
+            self.niri.queue_redraw_all();
+            // Like a press on the rename button, so that the name is not dragged.
+            return Some(StacksHit::Control(StacksControl::Rename));
+        }
         if self.niri.layout.is_renaming_stack() {
             // A press anywhere else keeps what was typed.
             if self.niri.layout.edit_stack_name(StackNameEdit::Commit) {
@@ -680,6 +691,36 @@ impl State {
             return false;
         };
         self.niri.layout.stacks_turn_gesture_begin(&output)
+    }
+
+    /// Repeat a held key while a stack name is typed.
+    fn start_stack_name_repeat(&mut self, edit: StackNameEdit) {
+        if let Some(token) = self.niri.bind_repeat_timer.take() {
+            self.niri.event_loop.remove(token);
+        }
+        let (rate, delay) = {
+            let config = &self.niri.config.borrow().input.keyboard;
+            (config.repeat_rate, u64::from(config.repeat_delay))
+        };
+        if rate == 0 || matches!(edit, StackNameEdit::Commit | StackNameEdit::Cancel) {
+            return;
+        }
+        let every = Duration::from_secs_f64(1. / f64::from(rate));
+        let timer = Timer::from_duration(Duration::from_millis(delay));
+        let token = self
+            .niri
+            .event_loop
+            .insert_source(timer, move |_, _, state| {
+                if !state.niri.layout.is_renaming_stack() {
+                    state.niri.bind_repeat_timer = None;
+                    return TimeoutAction::Drop;
+                }
+                state.niri.layout.edit_stack_name(edit);
+                state.niri.queue_redraw_all();
+                TimeoutAction::ToDuration(every)
+            })
+            .unwrap();
+        self.niri.bind_repeat_timer = Some(token);
     }
 
     fn start_key_repeat(&mut self, bind: Bind) {
