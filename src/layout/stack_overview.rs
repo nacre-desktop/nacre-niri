@@ -490,6 +490,14 @@ impl<W: LayoutElement> Layout<W> {
             StackNameEdit::Commit => {
                 let (stack, name) = (rename.stack, rename.text.trim().to_owned());
                 let name = (!name.is_empty()).then_some(name);
+                let made_on_purpose = self.stacks.iter().any(|s| {
+                    s.id == stack
+                        && s.user_named
+                        && s.original_output.is_none()
+                        && s.configured_name.is_none()
+                });
+                let name =
+                    name.or_else(|| made_on_purpose.then(|| self.default_stack_name(Some(stack))));
                 let unchanged = self.stacks.iter().any(|s| s.id == stack && s.name == name);
                 // A name that another stack has is refused, and can then be changed further.
                 let reference = niri_config::WorkspaceReference::Id(stack);
@@ -1562,13 +1570,13 @@ impl<W: LayoutElement> Layout<W> {
         self.render_stack_drop_hint(ctx.renderer, output, push);
     }
 
-    /// Number and name, as the number keys and Nacre's stack menu use them.
+    /// The stack's name, or its number while it has none.
     fn stack_label(&self, id: u64) -> String {
         let Some(index) = self.stacks.iter().position(|stack| stack.id == id) else {
             return String::new();
         };
         match &self.stacks[index].name {
-            Some(name) => format!("{}  {name}", index + 1),
+            Some(name) => name.clone(),
             None => format!("Stack {}", index + 1),
         }
     }

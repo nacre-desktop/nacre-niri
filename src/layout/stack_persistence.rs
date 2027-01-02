@@ -847,6 +847,7 @@ impl<W: super::LayoutElement> super::Layout<W> {
                     .get(saved.active_workspace)
                     .map(|workspace| workspace.id());
             }
+            self.fill_stack_workspaces(stack_id);
         }
         let order: HashMap<_, _> = prepared
             .stacks

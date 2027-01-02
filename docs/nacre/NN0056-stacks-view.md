@@ -26,12 +26,12 @@ Keys in this view. Those at the bottom of it can be clicked too:
 | Up / Down | Change workspace in the middle stack |
 | Enter, or a click on a workspace | Open it |
 | N | New stack |
-| R, F2, or a click on a name | Rename. Enter keeps the name, Escape the old one; an empty name removes it |
+| R, F2, or a click on a name | Rename. Enter keeps the name, Escape the old one; an empty name gives the default one back |
 | Delete | Remove the middle stack |
 | S | Move every screen's stack one screen on, with two or more screens |
 | Escape | Back to the stack the view was opened from |
 
-Names start with the stack's number, the one `focus-stack 2` and Nacre's stack menu use.
+Names are shown as they are. A stack without a name shows as "Stack" and its position.
 
 Windows can be dragged between stacks here. A stack dragged by its name trades places with the
 one it is dropped on, also on another screen. Dropped anywhere else on another screen, it trades

@@ -449,6 +449,8 @@ pub struct Options {
     pub gestures: niri_config::Gestures,
     pub overview: niri_config::Overview,
     pub blur: niri_config::Blur,
+    /// The most workspaces the config declares for one screen; new stacks get as many.
+    pub declared_workspaces: usize,
     // Debug flags.
     pub disable_resize_throttling: bool,
     pub disable_transactions: bool,
@@ -755,6 +757,16 @@ impl Options {
             gestures: config.gestures,
             overview: config.overview,
             blur: config.blur,
+            declared_workspaces: config
+                .workspaces
+                .iter()
+                .map(|ws| {
+                    let same_screen =
+                        |other: &&niri_config::Workspace| other.open_on_output == ws.open_on_output;
+                    config.workspaces.iter().filter(same_screen).count()
+                })
+                .max()
+                .unwrap_or(0),
             disable_resize_throttling: config.debug.disable_resize_throttling,
             disable_transactions: config.debug.disable_transactions,
             deactivate_unfocused_windows: config.debug.deactivate_unfocused_windows,
