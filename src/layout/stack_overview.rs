@@ -224,6 +224,81 @@ enum PillStyle {
     EditSelected,
 }
 
+type Rgb = [f64; 3];
+
+fn mix(from: Rgb, to: Rgb, amount: f64) -> Rgb {
+    std::array::from_fn(|i| from[i] + (to[i] - from[i]) * amount)
+}
+
+/// WCAG contrast ratio.
+fn contrast(a: Rgb, b: Rgb) -> f64 {
+    let luminance = |color: Rgb| {
+        let [r, g, b] = color.map(|c| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Colors of the names and buttons, all made from the color of the focused window's border, which
+/// a theme already sets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PillColors {
+    accent: Rgb,
+    /// Near black with a hint of the accent.
+    dark: Rgb,
+    /// Near white with a hint of the accent.
+    light: Rgb,
+    /// The accent, lightened until it reads on `dark`.
+    accent_text: Rgb,
+}
+
+impl PillColors {
+    fn new(layout: &niri_config::Layout) -> Self {
+        let color = if layout.border.off {
+            layout.focus_ring.active_color
+        } else {
+            layout.border.active_color
+        };
+        let accent = [color.r, color.g, color.b].map(|c| f64::from(c).clamp(0., 1.));
+        let dark = mix([0.03; 3], accent, 0.08);
+        let accent_text = (0..=10)
+            .map(|step| mix(accent, [1.; 3], f64::from(step) / 10.))
+            .find(|text| contrast(*text, dark) >= 6.)
+            .unwrap_or([1.; 3]);
+        Self {
+            accent,
+            dark,
+            light: mix([1.; 3], accent, 0.12),
+            accent_text,
+        }
+    }
+
+    /// Whichever of `dark` and `light` reads better on a background, or black or white where the
+    /// hint of the accent makes both too weak.
+    fn text_on(&self, background: Rgb) -> Rgb {
+        let better = |a, b| {
+            if contrast(a, background) >= contrast(b, background) {
+                a
+            } else {
+                b
+            }
+        };
+        let tinted = better(self.dark, self.light);
+        if contrast(tinted, background) >= 4.5 {
+            tinted
+        } else {
+            better([0.; 3], [1.; 3])
+        }
+    }
+}
+
 impl StacksView {
     pub(super) fn is_animating(&self) -> bool {
         !self.zoom.is_done() || !self.arrival.is_done()
@@ -236,13 +311,13 @@ const DRAG_ID: u64 = u64::MAX - 2;
 const MAX_TYPED_NAME: usize = 40;
 
 const STACKS_CONTROLS: [(StacksControl, &str); 7] = [
-    (StacksControl::Next, "← →  Browse"),
-    (StacksControl::New, "N  New"),
-    (StacksControl::Rename, "R  Rename"),
-    (StacksControl::Remove, "Del  Delete"),
-    (StacksControl::RotateScreens, "S  Rotate screens"),
-    (StacksControl::Open, "Enter  Open"),
-    (StacksControl::Back, "Esc  Back"),
+    (StacksControl::Next, "← →\u{2002}Browse"),
+    (StacksControl::New, "N\u{2002}New"),
+    (StacksControl::Rename, "R\u{2002}Rename"),
+    (StacksControl::Remove, "Del\u{2002}Delete"),
+    (StacksControl::RotateScreens, "S\u{2002}Rotate screens"),
+    (StacksControl::Open, "Enter\u{2002}Open"),
+    (StacksControl::Back, "Esc\u{2002}Back"),
 ];
 
 /// Space between two stacks in the overview.
@@ -1355,6 +1430,7 @@ impl<W: LayoutElement> Layout<W> {
             Point::from((column.bounds.loc.x + column.bounds.size.w / 2., y))
         };
         let mut hits = Vec::new();
+        let colors = PillColors::new(&self.options.layout);
         let (drag, rename) = self.stacks_view.as_ref().map_or((None, None), |view| {
             (view.drag.as_ref(), view.rename.as_ref())
         });
@@ -1369,6 +1445,7 @@ impl<W: LayoutElement> Layout<W> {
                 scale,
                 output_size(output).w - 32.,
                 PillStyle::Active,
+                &colors,
             ) {
                 push(place_pill(pill, scale, drag.pos, alpha).0.into());
             }
@@ -1390,6 +1467,7 @@ impl<W: LayoutElement> Layout<W> {
                     scale,
                     size.w - 32.,
                     PillStyle::Plain,
+                    &colors,
                 ) {
                     buttons.push((*control, pill));
                 }
@@ -1438,6 +1516,7 @@ impl<W: LayoutElement> Layout<W> {
                     scale,
                     column.bounds.size.w,
                     style,
+                    &colors,
                 ) {
                     let (elem, area) = place_pill(pill, scale, name_center(column), alpha);
                     hits.push((StacksHit::Name(stack.id), area));
@@ -1479,6 +1558,7 @@ impl<W: LayoutElement> Layout<W> {
                         scale,
                         column.bounds.size.w,
                         PillStyle::Plain,
+                        &PillColors::new(&self.options.layout),
                     )
                     .map(|pill| place_pill(pill, scale, name_center(column), alpha).0)
             } else {
@@ -1653,7 +1733,10 @@ impl<W: LayoutElement> Layout<W> {
     }
 }
 
-/// Between a stack's number and its name.
+/// Nacre's font, then the system's.
+const LABEL_FONT: &str = "Commissioner, IBM Plex Sans, sans 15";
+
+/// Between a stack's number and its name, and a key and what it does.
 const NUMBER_GAP: char = '\u{2002}';
 
 /// "Stack 2", also typed as "stack2".
@@ -2006,13 +2089,14 @@ impl Overview {
         scale: f64,
         max_width: f64,
         style: PillStyle,
+        colors: &PillColors,
     ) -> Option<TextureBuffer<GlesTexture>> {
         const PADDING: f64 = 14.;
         const HEIGHT: f64 = 32.;
         let max_text = (((max_width - 2. * PADDING) * scale).floor() as i32).max(1);
         let key = (
             id,
-            format!("{text}\0{max_text}\0{style:?}"),
+            format!("{text}\0{max_text}\0{style:?}\0{:?}", colors.accent),
             scale.to_bits(),
         );
         let mut labels = self.labels.borrow_mut();
@@ -2020,7 +2104,7 @@ impl Overview {
             labels.clear();
         }
         if !labels.contains_key(&key) {
-            let mut font = pango::FontDescription::from_string("sans 15");
+            let mut font = pango::FontDescription::from_string(LABEL_FONT);
             font.set_absolute_size(15. * scale * pango::SCALE as f64);
             if style != PillStyle::Plain {
                 font.set_weight(pango::Weight::Bold);
@@ -2030,14 +2114,21 @@ impl Overview {
                 layout.set_font_description(Some(&font));
                 layout.set_single_paragraph_mode(true);
                 layout.set_text(text);
-                // The number is fainter than the name.
+                // The number or key before the gap stands apart from the name.
                 let typing = matches!(style, PillStyle::Edit | PillStyle::EditSelected);
                 if let Some(end) = text.find(NUMBER_GAP).filter(|_| !typing) {
-                    let mut faint = pango::AttrInt::new_foreground_alpha(u16::MAX / 20 * 11);
-                    faint.set_start_index(0);
-                    faint.set_end_index(end as u32);
                     let attributes = pango::AttrList::new();
-                    attributes.insert(faint);
+                    let mut add = |mut attribute: pango::Attribute| {
+                        attribute.set_start_index(0);
+                        attribute.set_end_index(end as u32);
+                        attributes.insert(attribute);
+                    };
+                    if style == PillStyle::Plain {
+                        let [r, g, b] = colors.accent_text.map(|c| (c * 65535.).round() as u16);
+                        add(pango::AttrColor::new_foreground(r, g, b).into());
+                    } else {
+                        add(pango::AttrInt::new_foreground_alpha(u16::MAX / 10 * 7).into());
+                    }
                     layout.set_attributes(Some(&attributes));
                 }
                 if layout.pixel_size().0 > max_text {
@@ -2058,28 +2149,42 @@ impl Overview {
             cr.arc(width - radius, radius, radius, -quarter, quarter);
             cr.arc(radius, radius, radius, quarter, 3. * quarter);
             cr.close_path();
-            match style {
-                PillStyle::Plain => cr.set_source_rgba(0., 0., 0., 0.55),
-                PillStyle::Target => cr.set_source_rgba(0.56, 0.9, 0.84, 0.96),
-                _ => cr.set_source_rgba(1., 1., 1., 0.92),
-            }
+            let (background, opacity) = match style {
+                PillStyle::Active => (colors.accent, 1.),
+                PillStyle::Target => (colors.accent_text, 1.),
+                _ => (colors.dark, 0.88),
+            };
+            let set_color = |[r, g, b]: Rgb, a| cr.set_source_rgba(r, g, b, a);
+            set_color(background, opacity);
             cr.fill().ok()?;
+            let mut color = match style {
+                PillStyle::Plain | PillStyle::Edit => colors.light,
+                _ => colors.text_on(background),
+            };
+            if matches!(style, PillStyle::Edit | PillStyle::EditSelected) {
+                // An outline like a text field's.
+                let line = (2. * scale).round();
+                let radius = (height - line) / 2.;
+                cr.arc(width - height / 2., height / 2., radius, -quarter, quarter);
+                cr.arc(height / 2., height / 2., radius, quarter, 3. * quarter);
+                cr.close_path();
+                cr.set_line_width(line);
+                set_color(colors.accent, 1.);
+                cr.stroke().ok()?;
+            }
             if style == PillStyle::EditSelected {
-                let inset = (5. * scale).round();
+                let inset = (6. * scale).round();
                 cr.rectangle(
                     (PADDING * scale).ceil() - 2.,
                     inset,
                     f64::from(text_w) + 4.,
                     height - 2. * inset,
                 );
-                cr.set_source_rgba(0.56, 0.9, 0.84, 1.);
+                set_color(colors.accent, 1.);
                 cr.fill().ok()?;
+                color = colors.text_on(colors.accent);
             }
-            if style == PillStyle::Plain {
-                cr.set_source_rgba(1., 1., 1., 0.92);
-            } else {
-                cr.set_source_rgba(0.08, 0.08, 0.1, 1.);
-            }
+            set_color(color, 1.);
             cr.move_to(
                 (PADDING * scale).ceil(),
                 ((height - f64::from(text_h)) / 2.).round(),
@@ -2297,6 +2402,26 @@ pub(super) fn columns(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_stay_readable_with_any_accent() {
+        for color in 0..=0xFFF_u32 {
+            let [r, g, b] = [8, 4, 0].map(|shift| ((color >> shift) & 0xF) as f32 / 15.);
+            let mut layout = niri_config::Layout::default();
+            layout.border.off = false;
+            layout.border.active_color = niri_config::Color::new_unpremul(r, g, b, 1.);
+            let colors = super::PillColors::new(&layout);
+            for (text, background) in [
+                (colors.accent_text, colors.dark),
+                (colors.light, colors.dark),
+                (colors.text_on(colors.accent), colors.accent),
+                (colors.text_on(colors.accent_text), colors.accent_text),
+            ] {
+                let contrast = super::contrast(text, background);
+                assert!(contrast >= 4.5, "{color:03x}: {contrast:.2}");
+            }
+        }
+    }
 
     #[test]
     fn overview_columns_keep_native_workspace_size_at_each_scale_and_progress() {

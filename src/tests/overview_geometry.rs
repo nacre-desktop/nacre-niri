@@ -968,7 +968,11 @@ fn egl_switching_stacks_in_the_overview_keeps_both_zoomed_out() {
 
 #[test]
 fn egl_stacks_view_draws_every_stack() {
-    let mut config = Config::parse_mem("output \"headless-1\" { scale 1.0; }").unwrap();
+    let mut config = Config::parse_mem(
+        "output \"headless-1\" { scale 1.0; }
+        layout { border { on; width 2; active-color \"#ec6631\"; }; }",
+    )
+    .unwrap();
     config.layout.stacks.enabled = true;
     config.hotkey_overlay.skip_at_startup = true;
     let mut fixture = Fixture::with_config(config);
@@ -1009,9 +1013,18 @@ fn egl_stacks_view_draws_every_stack() {
     set_time(fixture.niri(), Duration::ZERO);
     fixture.niri().layout.toggle_stacks_view();
     let mut millis = 0;
-    for (name, rotate, step) in [("rest", false, 5_000), ("rotating", true, 120)] {
+    for (name, rotate, step) in [
+        ("rest", false, 5_000),
+        ("renaming", false, 1),
+        ("rotating", true, 120),
+    ] {
         if rotate {
             fixture.niri().layout.focus_stack_next();
+        }
+        if name == "renaming" {
+            fixture.niri().layout.start_stack_rename(Some(first + 1));
+        } else {
+            fixture.niri().layout.cancel_stack_rename();
         }
         millis += step;
         set_time(fixture.niri(), Duration::from_millis(millis));
