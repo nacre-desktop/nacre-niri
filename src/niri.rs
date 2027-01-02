@@ -4978,6 +4978,15 @@ impl Niri {
             }};
         }
 
+        // For what lights up under it in the view of all stacks.
+        let pointer = self
+            .pointer_visibility
+            .is_visible()
+            .then(|| self.seat.get_pointer())
+            .flatten()
+            .and_then(|pointer| self.output_under(pointer.current_location()))
+            .and_then(|(under, pos)| (under == output).then_some(pos));
+
         // The overlay layer elements go next.
         push_popups_from_layer!(Layer::Overlay);
         push_normal_from_layer!(Layer::Overlay);
@@ -4997,10 +5006,13 @@ impl Niri {
 
             mon.render_pinned(ctx.r(), focus_ring, &mut |elem| push(elem.into()));
             if self.layout.stack_overview_is_open() {
-                self.layout
-                    .render_stack_overview(ctx.r(), output, focus_ring, &mut |elem| {
-                        push(elem.into())
-                    });
+                self.layout.render_stack_overview(
+                    ctx.r(),
+                    output,
+                    focus_ring,
+                    pointer,
+                    &mut |elem| push(elem.into()),
+                );
             } else {
                 self.layout
                     .render_scratchpad_overview(ctx.r(), output, focus_ring, &mut |elem| {
@@ -5066,10 +5078,13 @@ impl Niri {
 
             mon.render_pinned(ctx.r(), focus_ring, &mut |elem| push(elem.into()));
             if self.layout.stack_overview_is_open() {
-                self.layout
-                    .render_stack_overview(ctx.r(), output, focus_ring, &mut |elem| {
-                        push(elem.into())
-                    });
+                self.layout.render_stack_overview(
+                    ctx.r(),
+                    output,
+                    focus_ring,
+                    pointer,
+                    &mut |elem| push(elem.into()),
+                );
             } else {
                 self.layout
                     .render_scratchpad_overview(ctx.r(), output, focus_ring, &mut |elem| {

@@ -123,11 +123,30 @@ impl MergeWith<ClipboardPart> for Clipboard {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Overview {
     pub zoom: f64,
     pub backdrop_color: Color,
     pub workspace_shadow: WorkspaceShadow,
+    pub stack_names: StackNames,
+}
+
+/// The names and buttons in the view of all stacks, so that they can look like those of a bar.
+/// Without these they follow the color of the focused window's border.
+#[derive(knuffel::Decode, Debug, Default, Clone, PartialEq)]
+pub struct StackNames {
+    #[knuffel(child)]
+    pub color: Option<Color>,
+    #[knuffel(child)]
+    pub background: Option<Color>,
+    #[knuffel(child, unwrap(argument))]
+    pub font: Option<String>,
+}
+
+impl MergeWith<StackNames> for StackNames {
+    fn merge_with(&mut self, part: &StackNames) {
+        merge_clone_opt!((self, part), color, background, font);
+    }
 }
 
 impl Default for Overview {
@@ -136,11 +155,12 @@ impl Default for Overview {
             zoom: 0.5,
             backdrop_color: DEFAULT_BACKDROP_COLOR,
             workspace_shadow: WorkspaceShadow::default(),
+            stack_names: StackNames::default(),
         }
     }
 }
 
-#[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]
+#[derive(knuffel::Decode, Debug, Clone, PartialEq)]
 pub struct OverviewPart {
     #[knuffel(child, unwrap(argument))]
     pub zoom: Option<FloatOrInt<0, 1>>,
@@ -148,11 +168,13 @@ pub struct OverviewPart {
     pub backdrop_color: Option<Color>,
     #[knuffel(child)]
     pub workspace_shadow: Option<WorkspaceShadowPart>,
+    #[knuffel(child)]
+    pub stack_names: Option<StackNames>,
 }
 
 impl MergeWith<OverviewPart> for Overview {
     fn merge_with(&mut self, part: &OverviewPart) {
-        merge!((self, part), zoom, workspace_shadow);
+        merge!((self, part), zoom, workspace_shadow, stack_names);
         merge_clone!((self, part), backdrop_color);
     }
 }

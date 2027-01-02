@@ -15,6 +15,7 @@ New or extended nodes in `config.kdl`:
 | Node | Default | Note |
 | --- | --- | --- |
 | `layout { stacks { on; stack "name" {} } }` | on | [NN0001](NN0001-stacks.md). `stacks { on false; }` restores upstream, including appending unplugged workspaces onto the primary output. `restore-screens false` stops stacks from going back to their screens ([NN0058](NN0058-stacks-and-screens.md)). |
+| `overview { stack-names { color "#…"; background "#…"; font "…" } }` | from the window border | [NN0056](NN0056-stacks-view.md): the names and buttons in the view of all stacks. |
 | `gestures { stack-switch { fingers 4 } }` | on, 4 fingers | swipe between hidden stacks |
 | `edge-triggers { left|right|top|bottom { action { … }; dwell-time-ms N; pressure N; velocity N; off } }` | none | [NN0010](NN0010-native-widths-edges.md), [NN0019](NN0019-edge-hover-cues.md). Per-output override inside `output "…" { edge-triggers { … } }`. |
 | `edge-triggers { inner-edge-push { off; hold-time-ms 180; cross-velocity 1500; cross-distance 64; left|right|top|bottom true } }` | on | [NN0041](NN0041-inner-edge-push.md): an edge shared with another output holds the pointer while its trigger runs; a fling or a sustained push crosses. |

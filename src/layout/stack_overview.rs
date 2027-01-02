@@ -229,9 +229,10 @@ type HitAreas = Vec<(StacksHit, Rectangle<f64, Logical>)>;
 /// How a name or a button is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PillStyle {
-    Plain,
-    /// The shown stack.
-    Active,
+    /// What a key does, after the key itself.
+    Button,
+    /// Like the name of the stack in Nacre's bar.
+    Name,
     /// Where the dragged stack will go.
     Target,
     /// A name being typed, with the caret before this byte.
@@ -290,8 +291,8 @@ fn contrast(a: Rgb, b: Rgb) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// Colors of the names and buttons, all made from the color of the focused window's border, which
-/// a theme already sets.
+/// Colors of the names and buttons: those in the config, or else made from the color of the focused
+/// window's border, which a theme already sets.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PillColors {
     accent: Rgb,
@@ -299,12 +300,20 @@ struct PillColors {
     dark: Rgb,
     /// Near white with a hint of the accent.
     light: Rgb,
-    /// The accent, lightened until it reads on `dark`.
+    /// What the pills are filled with, and how opaque.
+    background: Rgb,
+    opacity: f64,
+    /// For names: the accent, lightened until it reads on `background`.
     accent_text: Rgb,
+    /// For everything else on `background`.
+    ink: Rgb,
 }
 
 impl PillColors {
-    fn new(layout: &niri_config::Layout) -> Self {
+    /// How much of `ink` is over the background under the pointer. The same as in Nacre's bar.
+    const HOVER: f64 = 0.06;
+
+    fn new(layout: &niri_config::Layout, names: &niri_config::StackNames) -> Self {
         let color = if layout.border.off {
             layout.focus_ring.active_color
         } else {
@@ -312,16 +321,37 @@ impl PillColors {
         };
         let accent = [color.r, color.g, color.b].map(|c| f64::from(c).clamp(0., 1.));
         let dark = mix([0.03; 3], accent, 0.08);
-        let accent_text = (0..=10)
-            .map(|step| mix(accent, [1.; 3], f64::from(step) / 10.))
-            .find(|text| contrast(*text, dark) >= 6.)
-            .unwrap_or([1.; 3]);
-        Self {
+        let light = mix([1.; 3], accent, 0.12);
+        let rgb = |color: niri_config::Color| {
+            [color.r, color.g, color.b].map(|c| f64::from(c).clamp(0., 1.))
+        };
+        let (background, opacity) = match names.background {
+            Some(color) => (rgb(color), f64::from(color.a).clamp(0., 1.)),
+            None => (dark, 0.88),
+        };
+        let mut colors = Self {
             accent,
             dark,
-            light: mix([1.; 3], accent, 0.12),
-            accent_text,
-        }
+            light,
+            background,
+            opacity,
+            accent_text: accent,
+            ink: light,
+        };
+        colors.ink = colors.text_on(background);
+        // Towards white on a dark background, and towards black on a light one.
+        let end = if contrast([1.; 3], background) > contrast([0.; 3], background) {
+            [1.; 3]
+        } else {
+            [0.; 3]
+        };
+        colors.accent_text = names.color.map(rgb).unwrap_or_else(|| {
+            (0..=10)
+                .map(|step| mix(accent, end, f64::from(step) / 10.))
+                .find(|text| contrast(*text, background) >= 6.)
+                .unwrap_or(end)
+        });
+        colors
     }
 
     /// Whichever of `dark` and `light` reads better on a background, or black or white where the
@@ -630,7 +660,8 @@ impl<W: LayoutElement> Layout<W> {
         let Some(area) = area else {
             return false;
         };
-        let caret = caret_at(&rename.text, pos.x - area.loc.x, area.size.w);
+        let family = self.options.overview.stack_names.font.as_deref();
+        let caret = caret_at(family, &rename.text, pos.x - area.loc.x, area.size.w);
         if let Some(rename) = self.stacks_view.as_mut().and_then(|v| v.rename.as_mut()) {
             rename.caret = caret.unwrap_or(rename.text.len());
             rename.selected = false;
@@ -1569,6 +1600,7 @@ impl<W: LayoutElement> Layout<W> {
         mut ctx: RenderCtx<R>,
         output: &Output,
         _focus_ring: bool,
+        pointer: Option<Point<f64, Logical>>,
         push: &mut dyn FnMut(StackOverviewRenderElement<R>),
     ) {
         let scale = output.current_scale().fractional_scale();
@@ -1603,7 +1635,9 @@ impl<W: LayoutElement> Layout<W> {
             Point::from((column.bounds.loc.x + column.bounds.size.w / 2., y))
         };
         let mut hits = Vec::new();
-        let colors = PillColors::new(&self.options.layout);
+        let names = &self.options.overview.stack_names;
+        let colors = PillColors::new(&self.options.layout, names);
+        let font = names.font.as_deref();
         let (drag, rename) = self.stacks_view.as_ref().map_or((None, None), |view| {
             (view.drag.as_ref(), view.rename.as_ref())
         });
@@ -1617,13 +1651,17 @@ impl<W: LayoutElement> Layout<W> {
                 &self.stack_label(drag.stack),
                 scale,
                 output_size(output).w - 32.,
-                PillStyle::Active,
+                PillStyle::Name,
+                true,
                 self.stack_place(drag.stack),
                 &colors,
+                font,
             ) {
                 push(place_pill(pill, scale, drag.pos, label_alpha).0.into());
             }
         }
+        // A dragged name covers what is under the pointer.
+        let pointer = pointer.filter(|_| drag.is_none() && self.stacks_view_is_open());
         if stacks_view {
             let size = output_size(output);
             let screens = self.monitors().count();
@@ -1634,31 +1672,41 @@ impl<W: LayoutElement> Layout<W> {
                     continue;
                 }
                 let id = CONTROL_ID - 16 - idx as u64;
-                if let Some(pill) = self.stack_overview.pill(
-                    ctx.renderer,
-                    id,
-                    text,
-                    scale,
-                    size.w - 32.,
-                    PillStyle::Plain,
-                    None,
-                    &colors,
-                ) {
-                    buttons.push((*control, pill));
+                let pill = move |renderer: &mut R, hovered| {
+                    self.stack_overview.pill(
+                        renderer,
+                        id,
+                        text,
+                        scale,
+                        size.w - 32.,
+                        PillStyle::Button,
+                        hovered,
+                        None,
+                        &colors,
+                        font,
+                    )
+                };
+                if let Some(plain) = pill(ctx.renderer, false) {
+                    buttons.push((*control, plain, pill));
                 }
             }
             const GAP: f64 = 8.;
             let width = |pill: &TextureBuffer<GlesTexture>| pill.logical_size().w;
             let total = buttons
                 .iter()
-                .map(|(_, pill)| width(pill) + GAP)
+                .map(|(_, plain, _)| width(plain) + GAP)
                 .sum::<f64>()
                 - GAP;
             let mut x = ((size.w - total) / 2.).max(16.);
-            for (control, pill) in buttons {
-                let center = Point::from((x + width(&pill) / 2., size.h - 40.));
-                x += width(&pill) + GAP;
-                let (elem, area) = place_pill(pill, scale, center, label_alpha);
+            for (control, plain, pill) in buttons {
+                let center = Point::from((x + width(&plain) / 2., size.h - 40.));
+                x += width(&plain) + GAP;
+                let (mut elem, area) = place_pill(plain, scale, center, label_alpha);
+                if pointer.is_some_and(|pointer| area.contains(pointer)) {
+                    if let Some(hovered) = pill(ctx.renderer, true) {
+                        elem = place_pill(hovered, scale, center, label_alpha).0;
+                    }
+                }
                 hits.push((StacksHit::Control(control), area));
                 push(elem.into());
             }
@@ -1679,24 +1727,34 @@ impl<W: LayoutElement> Layout<W> {
                     None if target == Some(stack.id) => {
                         (self.stack_label(stack.id), PillStyle::Target)
                     }
-                    None if active == Some(stack.id) => {
-                        (self.stack_label(stack.id), PillStyle::Active)
-                    }
-                    None => (self.stack_label(stack.id), PillStyle::Plain),
+                    None => (self.stack_label(stack.id), PillStyle::Name),
                 };
                 // Two drawings of a name are two elements, which need an id each.
                 let id = stack.id | u64::from(column.copy) << 62;
-                if let Some(pill) = self.stack_overview.pill(
-                    ctx.renderer,
-                    id,
-                    &name,
-                    scale,
-                    column.bounds.size.w,
-                    style,
-                    self.stack_place(stack.id),
-                    &colors,
-                ) {
-                    let (elem, area) = place_pill(pill, scale, name_center(column), label_alpha);
+                let pill = |renderer: &mut R, hovered| {
+                    self.stack_overview.pill(
+                        renderer,
+                        id,
+                        &name,
+                        scale,
+                        column.bounds.size.w,
+                        style,
+                        hovered,
+                        self.stack_place(stack.id),
+                        &colors,
+                        font,
+                    )
+                };
+                if let Some(plain) = pill(ctx.renderer, false) {
+                    let center = name_center(column);
+                    let (mut elem, area) = place_pill(plain, scale, center, label_alpha);
+                    if style == PillStyle::Name
+                        && pointer.is_some_and(|pointer| area.contains(pointer))
+                    {
+                        if let Some(hovered) = pill(ctx.renderer, true) {
+                            elem = place_pill(hovered, scale, center, label_alpha).0;
+                        }
+                    }
                     hits.push((StacksHit::Name(stack.id), area));
                     push(elem.into());
                 }
@@ -1731,9 +1789,11 @@ impl<W: LayoutElement> Layout<W> {
                         "Scratchpad",
                         scale,
                         column.bounds.size.w,
-                        PillStyle::Plain,
+                        PillStyle::Name,
+                        false,
                         None,
-                        &PillColors::new(&self.options.layout),
+                        &colors,
+                        font,
                     )
                     .map(|pill| place_pill(pill, scale, name_center(column), label_alpha).0)
             } else {
@@ -1756,7 +1816,6 @@ impl<W: LayoutElement> Layout<W> {
             .insert(output.clone(), hits);
         // The same lines in the plain overview and in the view of all stacks.
         {
-            let colors = PillColors::new(&self.options.layout);
             let on_screen = |area: &Rectangle<f64, Logical>| {
                 area.overlaps(Rectangle::from_size(output_size(output)))
             };
@@ -1966,20 +2025,23 @@ impl<W: LayoutElement> Layout<W> {
 /// Space beside the text of a pill.
 const PILL_PADDING: f64 = 14.;
 
-fn pill_font(scale: f64, bold: bool) -> pango::FontDescription {
+fn pill_font(family: Option<&str>, scale: f64, name: bool) -> pango::FontDescription {
     let mut font = pango::FontDescription::from_string(LABEL_FONT);
+    if let Some(family) = family {
+        font.set_family(&format!("{family}, sans"));
+    }
     font.set_absolute_size(15. * scale * pango::SCALE as f64);
-    if bold {
-        font.set_weight(pango::Weight::Bold);
+    if name {
+        font.set_weight(pango::Weight::Medium);
     }
     font
 }
 
 /// The byte in a name being typed that is closest to `x` in a pill of this width.
-fn caret_at(text: &str, x: f64, width: f64) -> Option<usize> {
+fn caret_at(family: Option<&str>, text: &str, x: f64, width: f64) -> Option<usize> {
     let surface = ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
     let layout = pangocairo::functions::create_layout(&cairo::Context::new(&surface).ok()?);
-    layout.set_font_description(Some(&pill_font(1., true)));
+    layout.set_font_description(Some(&pill_font(family, 1., true)));
     layout.set_single_paragraph_mode(true);
     layout.set_text(text);
     let start = ((width - f64::from(layout.pixel_size().0)) / 2.).max(PILL_PADDING);
@@ -2374,8 +2436,10 @@ impl Overview {
         scale: f64,
         max_width: f64,
         style: PillStyle,
+        hovered: bool,
         place: Option<Place>,
         colors: &PillColors,
+        family: Option<&str>,
     ) -> Option<TextureBuffer<GlesTexture>> {
         const PADDING: f64 = PILL_PADDING;
         // What the dashes and the space above them add, and how far that lifts the text.
@@ -2384,10 +2448,7 @@ impl Overview {
         let max_text = (((max_width - 2. * PADDING) * scale).floor() as i32).max(1);
         let key = (
             id,
-            format!(
-                "{text}\0{max_text}\0{style:?}\0{place:?}\0{:?}",
-                colors.accent
-            ),
+            format!("{text}\0{max_text}\0{style:?}\0{hovered}\0{place:?}\0{colors:?}\0{family:?}",),
             scale.to_bits(),
         );
         let mut labels = self.labels.borrow_mut();
@@ -2395,7 +2456,7 @@ impl Overview {
             labels.clear();
         }
         if !labels.contains_key(&key) {
-            let font = pill_font(scale, style != PillStyle::Plain);
+            let font = pill_font(family, scale, style != PillStyle::Button);
             let prepare = |cr: &cairo::Context| {
                 let layout = pangocairo::functions::create_layout(cr);
                 layout.set_font_description(Some(&font));
@@ -2434,16 +2495,20 @@ impl Overview {
             cr.arc(radius, radius, radius, quarter, 3. * quarter);
             cr.close_path();
             let (background, opacity) = match style {
-                PillStyle::Active => (colors.accent, 1.),
                 PillStyle::Target => (colors.accent_text, 1.),
-                _ => (colors.dark, 0.88),
+                _ if hovered => (
+                    mix(colors.background, colors.ink, PillColors::HOVER),
+                    colors.opacity,
+                ),
+                _ => (colors.background, colors.opacity),
             };
             let set_color = |[r, g, b]: Rgb, a| cr.set_source_rgba(r, g, b, a);
             set_color(background, opacity);
             cr.fill().ok()?;
             let mut color = match style {
-                PillStyle::Plain | PillStyle::Edit(_) => colors.light,
-                _ => colors.text_on(background),
+                PillStyle::Button => colors.ink,
+                PillStyle::Name | PillStyle::Edit(_) => colors.accent_text,
+                PillStyle::Target | PillStyle::EditSelected => colors.text_on(background),
             };
             if matches!(style, PillStyle::Edit(_) | PillStyle::EditSelected) {
                 // An outline like a text field's.
@@ -2485,10 +2550,8 @@ impl Overview {
             }
             if let Some(place) = place {
                 let (light, dark) = match style {
-                    PillStyle::Active | PillStyle::Target => {
-                        (colors.text_on(background), colors.text_on(background))
-                    }
-                    _ => (colors.accent_text, colors.light),
+                    PillStyle::Target => (colors.text_on(background), colors.text_on(background)),
+                    _ => (colors.accent_text, colors.ink),
                 };
                 let (count, long) = place.dashes();
                 let dash_h = (Place::HEIGHT * scale).round();
@@ -2738,17 +2801,42 @@ mod tests {
             let mut layout = niri_config::Layout::default();
             layout.border.off = false;
             layout.border.active_color = niri_config::Color::new_unpremul(r, g, b, 1.);
-            let colors = super::PillColors::new(&layout);
-            for (text, background) in [
-                (colors.accent_text, colors.dark),
-                (colors.light, colors.dark),
-                (colors.text_on(colors.accent), colors.accent),
-                (colors.text_on(colors.accent_text), colors.accent_text),
-            ] {
-                let contrast = super::contrast(text, background);
-                assert!(contrast >= 4.5, "{color:03x}: {contrast:.2}");
+            for background in [None, Some([0.08, 0.07, 0.08]), Some([0.97, 0.95, 0.96])] {
+                let names = niri_config::StackNames {
+                    background: background
+                        .map(|[r, g, b]| niri_config::Color::new_unpremul(r, g, b, 1.)),
+                    ..Default::default()
+                };
+                let colors = super::PillColors::new(&layout, &names);
+                let hovered = mix(colors.background, colors.ink, PillColors::HOVER);
+                for (text, background) in [
+                    (colors.accent_text, colors.background),
+                    (colors.accent_text, hovered),
+                    (colors.ink, colors.background),
+                    (colors.ink, hovered),
+                    (colors.text_on(colors.accent), colors.accent),
+                    (colors.text_on(colors.accent_text), colors.accent_text),
+                ] {
+                    let contrast = super::contrast(text, background);
+                    assert!(contrast >= 4.5, "{color:03x}: {contrast:.2}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn names_have_the_configured_colors() {
+        let hex = |text: &str| text.parse::<niri_config::Color>().unwrap();
+        let names = niri_config::StackNames {
+            color: Some(hex("#ff9e7b")),
+            background: Some(hex("#141215")),
+            font: None,
+        };
+        let colors = super::PillColors::new(&niri_config::Layout::default(), &names);
+        let bytes = |color: Rgb| color.map(|c| (c * 255.).round() as u8);
+        assert_eq!(bytes(colors.accent_text), [0xff, 0x9e, 0x7b]);
+        assert_eq!(bytes(colors.background), [0x14, 0x12, 0x15]);
+        assert_eq!(colors.opacity, 1.);
     }
 
     #[test]

@@ -263,6 +263,9 @@ pub struct NacreCapabilities {
     /// streams carry [`Event::OutputNeighboursChanged`].
     #[serde(default)]
     pub inner_edge_push: bool,
+    /// The config can set the look of stack names (`overview { stack-names }`).
+    #[serde(default)]
+    pub stack_names: bool,
 }
 
 /// Screen edge that activated a configured edge trigger.
@@ -2449,10 +2452,11 @@ mod tests {
             cursor_shake: true,
             keyboard_lock_state: true,
             inner_edge_push: true,
+            stack_names: true,
         }));
         assert_eq!(
             serde_json::to_string(&reply).unwrap(),
-            r#"{"Ok":{"NacreCapabilities":{"workspace_stacks":true,"proportional_x11_widths":false,"overview_hover":true,"scratchpad":true,"window_pinning":true,"edge_triggers":true,"edge_trigger_cues":true,"force_close":true,"monitor_workspace_actions":true,"window_restore":true,"launch_workspace":true,"cursor_shake":true,"keyboard_lock_state":true,"inner_edge_push":true}}}"#,
+            r#"{"Ok":{"NacreCapabilities":{"workspace_stacks":true,"proportional_x11_widths":false,"overview_hover":true,"scratchpad":true,"window_pinning":true,"edge_triggers":true,"edge_trigger_cues":true,"force_close":true,"monitor_workspace_actions":true,"window_restore":true,"launch_workspace":true,"cursor_shake":true,"keyboard_lock_state":true,"inner_edge_push":true,"stack_names":true}}}"#,
         );
         assert_eq!(
             serde_json::to_string(&Event::OutputNeighboursChanged {
@@ -2488,6 +2492,7 @@ mod tests {
         assert!(!old_capabilities.cursor_shake);
         assert!(!old_capabilities.keyboard_lock_state);
         assert!(!old_capabilities.inner_edge_push);
+        assert!(!old_capabilities.stack_names);
         assert_eq!(
             serde_json::to_string(&Action::MoveWindowToScratchpad { id: None }).unwrap(),
             r#"{"MoveWindowToScratchpad":{"id":null}}"#,

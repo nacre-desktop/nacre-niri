@@ -697,6 +697,31 @@ mod tests {
     }
 
     #[test]
+    fn stack_names_take_a_look_and_keep_the_rest_of_the_overview() {
+        let mut config = do_parse(
+            r##"
+            overview { zoom 0.25; stack-names { color "#ff9e7b"; font "Inter"; }; }
+            "##,
+        );
+        // As from an included file.
+        config.overview.merge_with(&OverviewPart {
+            zoom: None,
+            backdrop_color: None,
+            workspace_shadow: None,
+            stack_names: Some(StackNames {
+                background: Some("#141215".parse().unwrap()),
+                ..Default::default()
+            }),
+        });
+        let names = &config.overview.stack_names;
+        assert_eq!(names.color, Some("#ff9e7b".parse().unwrap()));
+        assert_eq!(names.background, Some("#141215".parse().unwrap()));
+        assert_eq!(names.font.as_deref(), Some("Inter"));
+        assert_eq!(config.overview.zoom, 0.25);
+        assert_eq!(do_parse("").overview.stack_names, StackNames::default());
+    }
+
+    #[test]
     fn stacks_default_enabled_and_decode_names() {
         let config = do_parse("");
         assert!(config.layout.stacks.enabled);
@@ -2062,6 +2087,11 @@ mod tests {
                         b: 0.0,
                         a: 0.3137255,
                     },
+                },
+                stack_names: StackNames {
+                    color: None,
+                    background: None,
+                    font: None,
                 },
             },
             edge_triggers: EdgeTriggers {

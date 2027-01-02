@@ -755,7 +755,7 @@ impl Options {
             nacre: config.nacre,
             animations: config.animations.clone(),
             gestures: config.gestures,
-            overview: config.overview,
+            overview: config.overview.clone(),
             blur: config.blur,
             declared_workspaces: config
                 .workspaces
