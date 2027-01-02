@@ -566,6 +566,8 @@ impl<W: LayoutElement> Layout<W> {
             ws.set_output(None);
             ws.update_config(self.options.clone());
             ws.refresh(false, false);
+            // A drag of the row ends here too: its pointer stays on the screen.
+            ws.view_offset_gesture_end(None);
             // Peeking at the desktop belongs to the screen; no other one would end it.
             ws.tiles_mut().for_each(|tile| tile.sync_peek(false));
         }
