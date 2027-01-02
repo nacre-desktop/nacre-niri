@@ -24,7 +24,7 @@ In niri, each screen has one endless column of workspaces. In Lamella that colum
 can have as many as you like: one for work, one for home, one for games. A stack keeps its workspaces,
 its windows and its name, and doesn't belong to any screen.
 
-<p align="center"><img src="docs/nacre/images/three-stacks.webp" width="960" alt="A recording: from a desktop with two terminals, the view zooms out to three stacks named Work, Home and Play. The row turns to Play, which opens, shows its own workspaces from above, and then the keys for stack 2 and stack 1 jump straight to them. Each stack brings its own wallpaper, and the bar, the borders and the terminals take its colors"></p>
+<p align="center"><img src="docs/nacre/images/stacks-in-use.webp" width="960" alt="A recording: from a desktop with code and a terminal, the view zooms out to three stacks: Work with code and a system monitor, Home with files, a plan and a calendar, Play with a music visualizer and falling letters. The row turns to Play, which opens, shows its own workspaces from above, and then the keys for stack 2 and stack 1 jump straight to them. Each stack brings its own wallpaper, and the bar, the borders and the terminals take its colors"></p>
 
 **Zoom out once, or twice.** `Mod+Tab` shows the stack you are in from above. `Mod+Shift+Tab` zooms out
 further, to all your stacks side by side. Either one goes back to your workspace when you press it again.
@@ -57,7 +57,7 @@ The bar, the wallpapers and the colors in the pictures are Nacre's, and Nacre ca
 
 <table>
 <tr>
-<td width="50%"><img src="docs/nacre/images/one-stack.webp" alt="The overview of one stack named Play, over a pink night garden: a neon video and a music visualizer on the first workspace, a picture on the second"><br><b>One stack from above</b>: <code>Mod+Tab</code> shows only the stack you are in.</td>
+<td width="50%"><img src="docs/nacre/images/one-stack-above.webp" alt="The overview of one stack named Play, over a pink night garden: a music visualizer and falling letters on the first workspace, a system monitor on the second"><br><b>One stack from above</b>: <code>Mod+Tab</code> shows only the stack you are in.</td>
 <td width="50%"><img src="docs/nacre/images/two-columns.webp" alt="Two terminals side by side in columns, in teal"><br><b>Everything niri does</b>: scrolling columns, tabs, floating windows, gestures and its config format.</td>
 </tr>
 </table>
@@ -154,10 +154,6 @@ The wallpapers in the pictures belong to their artists and are not part of Lamel
 - Sunken Ruins: [晓風](https://www.pixiv.net/artworks/100223491)
 - Autumn Gate Sun: [Shuu Illust](https://twitter.com/shuu_Illust/status/1876965799279366201)
 - Night garden through the window (Genshin Impact): [Lifeline (matched by eye)](https://www.pixiv.net/en/artworks/106403528)
-- Mirror (Green Aquarium Room), in a window: [Lifeline](https://www.pixiv.net/en/artworks/80440526)
-- Lantern Sky, in a window: [Y_Y](https://www.pixiv.net/artworks/73634202)
-- Neon Jinx (Arcane), in a window: artist unknown, [via motionbgs](https://motionbgs.com/neon-jinx-arcane)
-- Fisheye Rooftop, in a window: [Tanaka Hirotaka](https://x.com/tanakahirotaka)
 
 ## Upstream and contributing
 
