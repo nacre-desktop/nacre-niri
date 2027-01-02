@@ -1918,6 +1918,7 @@ impl<W: LayoutElement> Layout<W> {
         };
 
         mon.update_output_size();
+        self.update_hidden_stack_sizes();
     }
 
     pub fn scroll_amount_to_activate(&self, window: &W::Id) -> f64 {
@@ -3696,6 +3697,10 @@ impl<W: LayoutElement> Layout<W> {
         let overview_open = self.overview_open;
         self.stack_overview
             .observe_active_prewarm_open(overview_open);
+        if self.stacks_view.is_some() {
+            // Also workspaces made since the view opened.
+            self.update_hidden_stack_sizes();
+        }
         if self.stack_overview_is_open() {
             // Shown stacks use Monitor::update_render_elements. Hidden workspaces only
             // prepare after source/layout changes; periodic refreshes do not invalidate them.

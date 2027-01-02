@@ -398,6 +398,7 @@ impl<W: LayoutElement> Layout<W> {
             self.toggle_overview();
             return;
         }
+        self.update_hidden_stack_sizes();
         let to = self.stacks_zoom_target();
         let from = match (self.stacks_zoom(), &self.overview_progress) {
             (Some(zoom), _) => zoom,
