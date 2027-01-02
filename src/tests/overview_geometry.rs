@@ -1075,6 +1075,7 @@ fn egl_two_stacks_redraw_nothing_at_rest() {
 fn egl_stacks_view_draws_every_stack() {
     let mut config = Config::parse_mem(
         "output \"headless-1\" { scale 1.0; }
+        overview { stack-names { color \"#ff9e7b\"; background \"#141215\"; }; }
         layout { border { on; width 2; active-color \"#ec6631\"; }; }",
     )
     .unwrap();
@@ -1121,11 +1122,22 @@ fn egl_stacks_view_draws_every_stack() {
     let mut millis = 0;
     for (name, rotate, step) in [
         ("rest", false, 5_000),
+        ("hovered", false, 1),
         ("renaming", false, 1),
         ("rotating", true, 120),
     ] {
         if rotate {
             fixture.niri().layout.focus_stack_next();
+        }
+        if name == "hovered" {
+            let output = fixture.niri_output(1);
+            let layout = &fixture.niri().layout;
+            let on_name = (0..1920 * 1080 / 64)
+                .map(|i| Point::from((f64::from(i % 240 * 8), f64::from(i / 240 * 8))));
+            let hit = Some(StacksHit::Name(second));
+            let found = on_name.filter(|pos| layout.stacks_hit(&output, *pos) == hit);
+            let found: Vec<_> = found.collect();
+            fixture.niri_state().move_cursor(found[found.len() / 2]);
         }
         if name == "renaming" {
             fixture.niri().layout.start_stack_rename(Some(second));
@@ -1159,6 +1171,16 @@ fn egl_stacks_view_draws_every_stack() {
             let path = std::path::Path::new(&dir).join(format!("stacks-{name}.png"));
             let file = std::fs::File::create(path).unwrap();
             crate::utils::write_png_rgba8(file, size.w as u32, size.h as u32, &pixels).unwrap();
+        }
+        // The configured background, and the one of the name under the pointer.
+        let filled = |want: [i32; 3]| {
+            let same = |p: &&[u8]| (0..3).all(|i| (i32::from(p[i]) - want[i]).abs() < 2);
+            pixels.chunks_exact(4).filter(same).count()
+        };
+        assert!(filled([0x14, 0x12, 0x15]) > 5_000, "{name}");
+        let hovered = filled([0x22, 0x1f, 0x21]);
+        if matches!(name, "rest" | "hovered") {
+            assert_eq!(hovered > 500, name == "hovered", "{name}: {hovered}");
         }
         for color in colors {
             let want = color.map(|c| if c == half { 127_i32 } else { 255 });

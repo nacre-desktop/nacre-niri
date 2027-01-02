@@ -731,6 +731,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
                     keyboard_lock_state: true,
                     inner_edge_push: config.nacre.edge_triggers
                         && !config.edge_triggers.inner_edge_push.off,
+                    stack_names: true,
                 });
             });
             let capabilities = rx

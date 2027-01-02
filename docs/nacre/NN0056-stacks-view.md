@@ -43,7 +43,21 @@ A stack without a name of its own is called "Stack" and its place, the number `f
 "Stack 4" is always the fourth one, and cannot be given to another stack. No two stacks have the same
 name: a second "Work" becomes "Work 2". The dashes under a name show its place, as in Nacre's bar.
 Names and buttons take their colors from the active
-window border (`layout { border { active-color } }`), or the focus ring when the border is off.
+window border (`layout { border { active-color } }`), or the focus ring when the border is off. To match a
+bar, set them instead. What is left out keeps its default:
+
+```kdl
+overview {
+    stack-names {
+        color "#ff9e7b"
+        background "#141215"
+        font "IBM Plex Sans"
+    }
+}
+```
+
+The `stack_names` capability is true in versions that know this setting.
+
 A thin line in the same color surrounds the workspaces of the shown stack, and a faint one the others.
 
 Windows can be dragged between stacks here. A stack dragged by its name trades places with the
