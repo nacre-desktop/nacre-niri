@@ -1,5 +1,13 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/nacre/images/lamella-horizontal-dark.svg"><img src="docs/nacre/images/lamella-horizontal.svg" width="380" alt="Lamella logo"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/nacre/images/lamella-dark.svg"><img src="docs/nacre/images/lamella-light.svg" width="180" alt="Lamella icon"></picture></p>
 
+<h1 align="center">Lamella</h1>
+
+<h3 align="center">A scrolling compositor with stacks.</h3>
+
+<p align="center">The Wayland compositor of the <a href="https://github.com/nacre-desktop/nacre">Nacre</a> desktop. It also runs on its own.<br>
+A fork of <a href="https://github.com/niri-wm/niri">niri</a>, with the same config format.</p>
+
+<p align="center"><a href="#stacks">Stacks</a> · <a href="#what-it-adds-to-niri">What it adds</a> · <a href="#install">Install</a> · <a href="docs/nacre/differences-from-niri.md">Differences from niri</a> · <a href="docs/nacre/README.md">Feature contracts</a></p>
 
 Lamella is a scrollable-tiling Wayland compositor with **stacks**: piles of workspaces that you
 can flip through, show on any screen, and get back exactly as they were. It is the compositor of
@@ -10,7 +18,51 @@ contributors, and most of what makes it good is their work. It is niri 26.04 plu
 below, reads the same config format and installs beside niri. Most additions have a config switch
 that brings back niri's behaviour. (It was called nacre-niri until January 2027.)
 
-<p align="center"><img src="docs/nacre/images/lamella-tabbed-column.png" alt="A tabbed column on Lamella: three windows stacked as tabs, with the tab indicator configured along the top"></p>
+## Stacks
+
+In niri, each screen has one endless column of workspaces. In Lamella that column is a **stack**, and you
+can have as many as you like: one for work, one for home, one for games. A stack keeps its workspaces,
+its windows and its name, and doesn't belong to any screen.
+
+<p align="center"><img src="docs/nacre/images/stacks.webp" width="960" alt="A recording: from a desktop with two terminals, the view zooms out to three stacks named Work, Home and Play. The row turns to Play, which opens, shows its own workspaces from above, and then the keys for stack 2 and stack 1 jump straight to them. Each stack brings its own wallpaper and colors"></p>
+
+**Zoom out once, or twice.** `Mod+Tab` shows the stack you are in from above. `Mod+Shift+Tab` zooms out
+further, to all your stacks side by side. Either one goes back to your workspace when you press it again.
+
+**Flip through them.** In that view the stack in front is always in the middle. Turn the row with the arrow
+keys, the mouse wheel or the touchpad: two fingers beside the middle stack, or three fingers anywhere.
+Two fingers over the middle stack slide its windows instead. Videos keep playing in every preview.
+
+**Jump and send.** Bring stack 2 here with one key, or send a window to it with another. The dashes under
+a name show its place in the row, the number those keys use.
+
+**Any stack on any screen.** Each screen shows one stack. Move them all one screen on, or trade with the
+screen beside you. Unplug a screen and its stack waits with everything in it; plug the same screens in
+again and every stack goes back to its place.
+
+| Keys | Do |
+| --- | --- |
+| `Mod+Shift+Tab` | All stacks. There: arrows turn the row, `Enter` opens, `N` adds, `R` renames, `Delete` removes |
+| `Mod+Tab` | The workspaces of this stack |
+| `Mod+Ctrl+Tab`, `Mod+Ctrl+Shift+Tab` | Next and previous stack |
+| `Mod+Ctrl+1` to `9` * | Bring that stack to this screen |
+| `Mod+Ctrl+Shift+1` to `9` * | Send the window to that stack |
+| `Mod+Ctrl+R` * | Move every screen's stack one screen on |
+| `Mod+Ctrl+Alt+Left`, `Right` | Trade stacks with the screen beside |
+| `Mod+Ctrl+N` | New stack |
+
+<sub>\* Set up by Nacre. On its own, Lamella leaves these keys free, because niri's default binds use `Mod+Ctrl+R`: add
+`Mod+Ctrl+1 { focus-stack 1; }`, `Mod+Ctrl+Shift+1 { move-window-to-stack 1; }` and `rotate-stacks-next` to your binds.
+The bar, the wallpapers and the colors in the pictures are Nacre's, and Nacre can give each stack a wallpaper of its own.</sub>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/nacre/images/overview.webp" alt="The overview of one stack named Play, over a pink night garden: a game on the first workspace and an album cover on the second"><br><b>One stack from above</b>: <code>Mod+Tab</code> shows only the stack you are in.</td>
+<td width="50%"><img src="docs/nacre/images/columns.webp" alt="Two terminals side by side in columns, over sunken ruins"><br><b>Everything niri does</b>: scrolling columns, tabs, floating windows, gestures and its config format.</td>
+</tr>
+</table>
+
+More: [the view of all stacks](docs/nacre/NN0056-stacks-view.md), [stacks and screens](docs/nacre/NN0058-stacks-and-screens.md).
 
 ## What it adds to niri
 
@@ -83,15 +135,27 @@ overlay beside it for fork-only actions. Start with a copy of
 `resources/default-config.kdl`; it already contains the stack binds and the
 layer rules Nacre's wallpaper and bar use.
 
-## How the family fits together
+## The family
 
-```text
-lamella      compositor (niri fork): windows, workspaces, stacks, lock
-   ├── nacre        the desktop: bar, launcher, panels, settings, daemon, installer
-   │     ├── bead   the shell framework the UI is written with (Rust + Luau, MIT)
-   │     └── orient the colour engine that turns a wallpaper into a palette (MIT)
-   └── clasp        the login and lock screen (greetd), also built on Bead
-```
+<table>
+<tr>
+<td align="center" width="20%"><a href="https://github.com/nacre-desktop/nacre"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nacre-desktop/nacre/main/assets/branding/nacre-dark.svg"><img src="https://raw.githubusercontent.com/nacre-desktop/nacre/main/assets/branding/nacre-light.svg" width="56" alt="Nacre icon"></picture><br><b>Nacre</b></a><br><sub>the desktop: bar, launcher, panels, settings</sub></td>
+<td align="center" width="20%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nacre-desktop/nacre/main/assets/branding/lamella-dark.svg"><img src="https://raw.githubusercontent.com/nacre-desktop/nacre/main/assets/branding/lamella-light.svg" width="56" alt="Lamella icon"></picture><br><b>Lamella</b><br><sub>the compositor: windows, workspaces, stacks</sub></td>
+<td align="center" width="20%"><a href="https://github.com/nacre-desktop/bead"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nacre-desktop/nacre/main/assets/branding/bead-dark.svg"><img src="https://raw.githubusercontent.com/nacre-desktop/nacre/main/assets/branding/bead-light.svg" width="56" alt="Bead icon"></picture><br><b>Bead</b></a><br><sub>the framework its interface is built with</sub></td>
+<td align="center" width="20%"><a href="https://github.com/nacre-desktop/orient"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nacre-desktop/nacre/main/assets/branding/orient-dark.svg"><img src="https://raw.githubusercontent.com/nacre-desktop/nacre/main/assets/branding/orient-light.svg" width="56" alt="Orient icon"></picture><br><b>Orient</b></a><br><sub>the engine that turns a wallpaper into a palette</sub></td>
+<td align="center" width="20%"><a href="https://github.com/nacre-desktop/clasp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nacre-desktop/nacre/main/assets/branding/clasp-dark.svg"><img src="https://raw.githubusercontent.com/nacre-desktop/nacre/main/assets/branding/clasp-light.svg" width="56" alt="Clasp icon"></picture><br><b>Clasp</b></a><br><sub>the lock and login screen</sub></td>
+</tr>
+</table>
+
+## Picture credits
+
+The wallpapers in the pictures belong to their artists and are not part of Lamella:
+
+- Sunken Ruins: [晓風](https://www.pixiv.net/artworks/100223491)
+- Autumn Gate Sun: [Shuu Illust](https://twitter.com/shuu_Illust/status/1876965799279366201)
+- Night garden through the window (Genshin Impact): [Lifeline (matched by eye)](https://www.pixiv.net/en/artworks/106403528)
+- Mirror (Green Aquarium Room), in a window: [Lifeline](https://www.pixiv.net/en/artworks/80440526)
+- Lantern Sky, in a window: [Y_Y](https://www.pixiv.net/artworks/73634202)
 
 ## Upstream and contributing
 
