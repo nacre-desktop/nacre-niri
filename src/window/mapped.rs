@@ -1,5 +1,5 @@
 use std::cell::{Cell, Ref, RefCell};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use niri_config::{Color, Config, CornerRadius, GradientInterpolation, WindowRule};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
@@ -201,6 +201,9 @@ pub struct Mapped {
 
     /// Most recent monotonic time when the window had the focus.
     focus_timestamp: Option<Duration>,
+
+    /// When the window opened.
+    opened_at: Instant,
 }
 
 niri_render_elements! {
@@ -328,6 +331,7 @@ impl Mapped {
             is_pending_maximized: false,
             uncommitted_maximized: Vec::new(),
             focus_timestamp: None,
+            opened_at: Instant::now(),
         };
 
         rv.is_maximized = rv.sizing_mode().is_maximized();
@@ -585,6 +589,16 @@ impl Mapped {
             XrayPos::default(),
             &mut |elem| push(use_border(elem)),
         );
+    }
+
+    /// How long the window has been open.
+    pub fn age(&self) -> Duration {
+        self.opened_at.elapsed()
+    }
+
+    #[cfg(test)]
+    pub fn set_age(&mut self, age: Duration) {
+        self.opened_at = Instant::now().checked_sub(age).unwrap();
     }
 
     pub fn get_focus_timestamp(&self) -> Option<Duration> {

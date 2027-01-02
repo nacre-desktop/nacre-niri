@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use niri_config::Config;
 use wayland_client::protocol::wl_surface::WlSurface;
 
@@ -134,6 +136,22 @@ window-rule {
         assignment(&fixture, "org.example.Remembered", "Remembered");
     assert_eq!(remembered_output, None);
     assert_eq!(remembered_target, Some(remembered_workspace));
+
+    // The app is still starting, so its next window goes there too.
+    mapped_window(&mut fixture, "org.example.Remembered", "Restored");
+    let (_, restored_target) = assignment(&fixture, "org.example.Remembered", "Restored");
+    assert_eq!(restored_target, Some(remembered_workspace));
+
+    // Once the app is in use, a new window opens where the user is, whatever its title.
+    fixture
+        .niri()
+        .layout
+        .with_windows_mut(|window, _| window.set_age(Duration::from_secs(60)));
+    mapped_window(&mut fixture, "org.example.Remembered", "Opened later");
+    let (later_output, later_target) =
+        assignment(&fixture, "org.example.Remembered", "Opened later");
+    assert!(later_output.is_some());
+    assert_ne!(later_target, Some(remembered_workspace));
 
     mapped_window(&mut fixture, "org.example.Explicit", "Explicit");
     let (_, explicit_target) = assignment(&fixture, "org.example.Explicit", "Explicit");

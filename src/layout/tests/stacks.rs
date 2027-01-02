@@ -1378,12 +1378,17 @@ proptest! {
                 view.loc.y + view.size.h * y_fraction,
             ));
             let hovered_screen = target_geometry.loc + local.upscale(target_zoom);
-            let insert = target_ws.scrolling_insert_position(local);
-            let expected_column = match insert {
+            let column_at = |point| match target_ws.scrolling_insert_position(point) {
                 super::super::monitor::InsertPosition::InColumn(column, _)
                 | super::super::monitor::InsertPosition::NewColumn(column) => column,
                 super::super::monitor::InsertPosition::Floating => unreachable!(),
             };
+            let expected_column = column_at(local);
+            // Exactly halfway between two places, the rounding of the way to the screen and back
+            // decides, and both places are right.
+            for (x, y) in [(0.001, 0.), (-0.001, 0.), (0., 0.001), (0., -0.001)] {
+                prop_assume!(column_at(local + Point::from((x, y))) == expected_column);
+            }
             let start = source_geometry.loc + source_geometry.size.to_point().downscale(2.);
             (start, hovered_screen, expected_column)
         };

@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::time::Duration;
 
 use calloop::Interest;
 use niri_config::PresetSize;
@@ -49,6 +50,10 @@ use crate::utils::{
     with_toplevel_role, ResizeEdge,
 };
 use crate::window::{InitialConfigureState, ResolvedWindowRules, Unmapped, WindowRef};
+
+/// How long after its first window an app is still starting, so that more windows go to the place
+/// they had before.
+const REMEMBERED_PLACE_TIME: Duration = Duration::from_secs(10);
 
 impl XdgShellHandler for State {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
@@ -1210,13 +1215,24 @@ impl State {
                 with_toplevel_role(toplevel, |role| (role.app_id.clone(), role.title.clone()));
             let app_id = app_id.as_deref().filter(|value| !value.is_empty());
             let title = title.as_deref().filter(|value| !value.is_empty());
-            self.niri.stack_persistence.as_ref().and_then(|state| {
-                state.route_for_window(app_id, title).and_then(|route| {
+            // One more window of an app that is in use belongs where the user is. Only an app that
+            // starts gets its place back, with all the windows it brings along.
+            let in_use = self.niri.layout.windows().any(|(_, mapped)| {
+                mapped.age() > REMEMBERED_PLACE_TIME
+                    && with_toplevel_role(mapped.toplevel(), |role| {
+                        role.app_id.as_deref() == app_id
+                    })
+            });
+            self.niri
+                .stack_persistence
+                .as_ref()
+                .filter(|_| !in_use)
+                .and_then(|state| {
+                    let route = state.route_for_window(app_id, title)?;
                     self.niri
                         .layout
                         .persisted_workspace_id(state, &route.stack, &route.workspace)
                 })
-            })
         } else {
             None
         };
