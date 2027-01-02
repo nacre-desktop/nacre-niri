@@ -117,7 +117,6 @@ use crate::a11y::A11y;
 use crate::animation::Clock;
 use crate::backend::tty::SurfaceDmabufFeedback;
 use crate::backend::{Backend, Headless, RenderResult, Tty, Winit};
-use crate::collection_state_writer::CollectionStateWriter;
 use crate::cursor::{CursorManager, CursorTextureCache, RenderCursor, XCursor};
 #[cfg(feature = "dbus")]
 use crate::dbus::freedesktop_locale1::Locale1ToNiri;
@@ -139,7 +138,7 @@ use crate::input::{
 use crate::ipc::server::IpcServer;
 use crate::layer::mapped::LayerSurfaceRenderElement;
 use crate::layer::MappedLayer;
-use crate::layout::collection_persistence::{PersistedCollections, PersistedWindowRoute};
+use crate::layout::stack_persistence::{PersistedStacks, PersistedWindowRoute};
 use crate::layout::tile::TileRenderElement;
 use crate::layout::workspace::{Workspace, WorkspaceId};
 use crate::layout::{
@@ -172,6 +171,7 @@ use crate::render_helpers::{
 };
 #[cfg(feature = "xdp-gnome-screencast")]
 use crate::screencasting::Screencasting;
+use crate::stack_state_writer::StackStateWriter;
 use crate::ui::config_error_notification::ConfigErrorNotification;
 use crate::ui::exit_confirm_dialog::{ExitConfirmDialog, ExitConfirmDialogRenderElement};
 use crate::ui::hotkey_overlay::HotkeyOverlay;
@@ -235,12 +235,16 @@ pub struct Niri {
     // however it may have none (when there are no outputs connected) or multiple (when mirroring).
     pub layout: Layout<Mapped>,
     /// None means state could not be read and must not be overwritten.
-    pub(crate) collection_persistence: Option<PersistedCollections>,
+    pub(crate) stack_persistence: Option<PersistedStacks>,
     pub launch_tracker: crate::launch::LaunchTracker,
-    collection_state_writer: Option<CollectionStateWriter>,
+    stack_state_writer: Option<StackStateWriter>,
     /// One-shot save timer, armed when the persisted inputs change; no periodic wakeup.
-    pub(crate) collection_persist_timer: Option<RegistrationToken>,
-    collection_persist_fingerprint: u64,
+    pub(crate) stack_persist_timer: Option<RegistrationToken>,
+    #[cfg(feature = "dbus")]
+    stack_restore_notice_timer: Option<RegistrationToken>,
+    #[cfg(feature = "dbus")]
+    started: Instant,
+    stack_persist_fingerprint: u64,
     /// The 1 Hz fallback frame callback timer: armed by commits, dropped once no commit arrived
     /// during a tick, so an idle compositor has no periodic wakeup.
     pub(crate) fallback_frame_timer: Option<RegistrationToken>,
@@ -397,9 +401,9 @@ pub struct Niri {
     pub(crate) inner_edge_push: Option<crate::edge_triggers::InnerEdgePushState>,
     pub tablet_cursor_location: Option<Point<f64, Logical>>,
     pub gesture_swipe_3f_cumulative: Option<(f64, f64)>,
-    pub gesture_swipe_collection_cumulative: Option<(f64, f64)>,
-    pub gesture_swipe_collection_output: Option<Output>,
-    pub gesture_swipe_collection_mode: Option<CollectionSwipeMode>,
+    pub gesture_swipe_stack_cumulative: Option<(f64, f64)>,
+    pub gesture_swipe_stack_output: Option<Output>,
+    pub gesture_swipe_stack_mode: Option<StackSwipeMode>,
     pub overview_scroll_swipe_gesture: ScrollSwipeGesture,
     pub vertical_wheel_tracker: ScrollTracker,
     pub horizontal_wheel_tracker: ScrollTracker,
@@ -449,7 +453,7 @@ pub struct Niri {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CollectionSwipeMode {
+pub enum StackSwipeMode {
     Recognizing,
     Switching,
 }
@@ -856,7 +860,7 @@ impl State {
             });
             tracker.retire_moved(windows, Instant::now());
         }
-        self.niri.schedule_collection_persist();
+        self.niri.schedule_stack_persist();
 
         self.niri.cursor_manager.check_cursor_image_surface_alive();
         self.niri.refresh_pointer_outputs();
@@ -1514,17 +1518,17 @@ impl State {
 
         self.niri.clear_edge_trigger();
         self.niri.edge_trigger_last_motion = None;
-        let collection_gesture = config.gestures.collection_switch;
-        if !collection_gesture.on
-            || !collection_gesture.has_supported_finger_count()
-            || !config.layout.collections.enabled
+        let stack_gesture = config.gestures.stack_switch;
+        if !stack_gesture.on
+            || !stack_gesture.has_supported_finger_count()
+            || !config.layout.stacks.enabled
         {
-            if let Some(output) = self.niri.layout.cancel_collection_switch() {
+            if let Some(output) = self.niri.layout.cancel_stack_switch() {
                 self.niri.queue_redraw(&output);
             }
-            self.niri.gesture_swipe_collection_mode = None;
-            self.niri.gesture_swipe_collection_cumulative = None;
-            self.niri.gesture_swipe_collection_output = None;
+            self.niri.gesture_swipe_stack_mode = None;
+            self.niri.gesture_swipe_stack_cumulative = None;
+            self.niri.gesture_swipe_stack_output = None;
         }
         if !crate::edge_triggers::event_source_available(&config) {
             if let Some(server) = &self.niri.ipc_server {
@@ -2415,33 +2419,33 @@ impl Niri {
         animation_clock.set_complete_instantly(config_.animations.off);
 
         let mut layout = Layout::new(animation_clock.clone(), &config_);
-        let collection_persistence = if cfg!(test) || !config_.layout.collections.enabled {
+        let stack_persistence = if cfg!(test) || !config_.layout.stacks.enabled {
             None
         } else {
-            match PersistedCollections::load() {
+            match PersistedStacks::load() {
                 Ok(Some(mut persisted)) => layout
-                    .restore_persisted_collections(&mut persisted)
+                    .restore_persisted_stacks(&mut persisted)
                     .then_some(persisted),
                 Ok(None) => {
-                    let mut persisted = PersistedCollections::empty();
+                    let mut persisted = PersistedStacks::empty();
                     layout
-                        .restore_persisted_collections(&mut persisted)
+                        .restore_persisted_stacks(&mut persisted)
                         .then_some(persisted)
                 }
                 Err(error) => {
                     warn!(
                         ?error,
-                        "could not load named collection state; preserving the state file"
+                        "could not load named stack state; preserving the state file"
                     );
                     None
                 }
             }
         };
-        let collection_state_writer = if collection_persistence.is_some() && !cfg!(test) {
-            match CollectionStateWriter::new() {
+        let stack_state_writer = if stack_persistence.is_some() && !cfg!(test) {
+            match StackStateWriter::new() {
                 Ok(writer) => Some(writer),
                 Err(error) => {
-                    warn!(?error, "could not start named collection state writer");
+                    warn!(?error, "could not start named stack state writer");
                     None
                 }
             }
@@ -2698,11 +2702,15 @@ impl Niri {
             clock: animation_clock,
 
             layout,
-            collection_persistence,
+            stack_persistence,
             launch_tracker: crate::launch::LaunchTracker::default(),
-            collection_state_writer,
-            collection_persist_timer: None,
-            collection_persist_fingerprint: 0,
+            stack_state_writer,
+            stack_persist_timer: None,
+            #[cfg(feature = "dbus")]
+            stack_restore_notice_timer: None,
+            #[cfg(feature = "dbus")]
+            started: Instant::now(),
+            stack_persist_fingerprint: 0,
             fallback_frame_timer: None,
             fallback_frame_pending: false,
             global_space: Space::default(),
@@ -2797,9 +2805,9 @@ impl Niri {
             inner_edge_push: None,
             tablet_cursor_location: None,
             gesture_swipe_3f_cumulative: None,
-            gesture_swipe_collection_cumulative: None,
-            gesture_swipe_collection_output: None,
-            gesture_swipe_collection_mode: None,
+            gesture_swipe_stack_cumulative: None,
+            gesture_swipe_stack_output: None,
+            gesture_swipe_stack_mode: None,
             overview_scroll_swipe_gesture: ScrollSwipeGesture::new(),
             vertical_wheel_tracker: ScrollTracker::new(120),
             horizontal_wheel_tracker: ScrollTracker::new(120),
@@ -2855,16 +2863,16 @@ impl Niri {
 
     /// Called from every refresh. Hashing the persisted inputs costs no allocation; the save
     /// itself runs once, a second after the first change, so idle has no timer wakeups.
-    pub fn schedule_collection_persist(&mut self) {
-        if self.collection_persistence.is_none() {
+    pub fn schedule_stack_persist(&mut self) {
+        if self.stack_persistence.is_none() {
             return;
         }
         let fingerprint = self.layout.persisted_fingerprint();
-        if fingerprint == self.collection_persist_fingerprint {
+        if fingerprint == self.stack_persist_fingerprint {
             return;
         }
-        self.collection_persist_fingerprint = fingerprint;
-        if self.collection_persist_timer.is_some() {
+        self.stack_persist_fingerprint = fingerprint;
+        if self.stack_persist_timer.is_some() {
             return;
         }
         let token = self
@@ -2872,31 +2880,87 @@ impl Niri {
             .insert_source(
                 Timer::from_duration(Duration::from_secs(1)),
                 |_, _, state| {
-                    state.niri.collection_persist_timer = None;
-                    state.niri.persist_collection_state();
+                    state.niri.stack_persist_timer = None;
+                    state.niri.persist_stack_state();
                     TimeoutAction::Drop
                 },
             )
             .unwrap();
-        self.collection_persist_timer = Some(token);
+        self.stack_persist_timer = Some(token);
+    }
+
+    /// Offer to undo putting the stacks back, once the last of several screens has appeared. Not
+    /// while logging in, when nothing was moved away from under the user.
+    #[cfg(feature = "dbus")]
+    fn schedule_stack_restore_notice(&mut self) {
+        const LOGIN: Duration = Duration::from_secs(20);
+
+        if cfg!(test) || self.started.elapsed() < LOGIN || !self.layout.can_undo_screen_restore() {
+            return;
+        }
+        if let Some(token) = self.stack_restore_notice_timer.take() {
+            self.event_loop.remove(token);
+        }
+        let token = self
+            .event_loop
+            .insert_source(
+                Timer::from_duration(Duration::from_millis(1500)),
+                |_, _, state| {
+                    state.niri.stack_restore_notice_timer = None;
+                    state.niri.show_stack_restore_notice();
+                    TimeoutAction::Drop
+                },
+            )
+            .unwrap();
+        self.stack_restore_notice_timer = Some(token);
+    }
+
+    #[cfg(feature = "dbus")]
+    fn show_stack_restore_notice(&mut self) {
+        if !self.layout.can_undo_screen_restore() {
+            return;
+        }
+        let (tx, rx) = calloop::channel::channel::<()>();
+        let res = self.event_loop.insert_source(rx, |event, _, state| {
+            if let calloop::channel::Event::Msg(()) = event {
+                state.do_action(niri_config::Action::UndoStackRestore, false);
+            }
+        });
+        if let Err(err) = res {
+            warn!("error preparing the stack notification: {err:?}");
+            return;
+        }
+        // Waits until the notification is answered or gone.
+        let res = thread::Builder::new()
+            .name("Stack Notification".to_owned())
+            .spawn(move || match crate::utils::ask_about_stack_restore() {
+                Ok(true) => {
+                    let _ = tx.send(());
+                }
+                Ok(false) => (),
+                Err(err) => warn!("error showing the stack notification: {err:?}"),
+            });
+        if let Err(err) = res {
+            warn!("error starting the stack notification thread: {err:?}");
+        }
     }
 
     /// Title and app id requests can arrive without a commit, so no workspace revision covers
     /// them; 0 makes the next refresh arm the save.
-    pub fn invalidate_collection_persist(&mut self) {
-        self.collection_persist_fingerprint = 0;
+    pub fn invalidate_stack_persist(&mut self) {
+        self.stack_persist_fingerprint = 0;
     }
 
-    pub fn persist_collection_state(&mut self) {
-        if !self.config.borrow().layout.collections.enabled {
-            self.collection_persistence = None;
+    pub fn persist_stack_state(&mut self) {
+        if !self.config.borrow().layout.stacks.enabled {
+            self.stack_persistence = None;
             return;
         }
-        let Some(previous) = self.collection_persistence.as_ref().cloned() else {
+        let Some(previous) = self.stack_persistence.as_ref().cloned() else {
             return;
         };
         let mut next = previous.clone();
-        next.collections = self.layout.persisted_collection_snapshot();
+        next.stacks = self.layout.persisted_stack_snapshot();
         next.arrangements = self.layout.persisted_arrangements();
         let locations = self.layout.persisted_workspace_locations();
         next.migrate_routes_to_runtime_locations(&previous, &locations);
@@ -2906,7 +2970,7 @@ impl Niri {
             let Some(workspace_id) = workspace_id else {
                 return;
             };
-            let Some((collection, workspace)) = locations.get(&workspace_id) else {
+            let Some((stack, workspace)) = locations.get(&workspace_id) else {
                 return;
             };
             let route = with_toplevel_role(mapped.toplevel(), |role| {
@@ -2918,7 +2982,7 @@ impl Niri {
                 Some(PersistedWindowRoute {
                     app_id,
                     title,
-                    collection: collection.clone(),
+                    stack: stack.clone(),
                     workspace: workspace.clone(),
                 })
             });
@@ -2932,30 +2996,30 @@ impl Niri {
 
         if next.same_persisted_state(&previous) {
             self.layout.retain_persisted_workspace_slots(&next);
-            self.collection_persistence = Some(next);
+            self.stack_persistence = Some(next);
             return;
         }
         if cfg!(test) {
             self.layout.retain_persisted_workspace_slots(&next);
-            self.collection_persistence = Some(next);
+            self.stack_persistence = Some(next);
             return;
         }
-        let Some(writer) = &self.collection_state_writer else {
-            warn!("named collection state writer is unavailable");
+        let Some(writer) = &self.stack_state_writer else {
+            warn!("named stack state writer is unavailable");
             return;
         };
         if writer.enqueue(next.clone()) {
             self.layout.retain_persisted_workspace_slots(&next);
-            self.collection_persistence = Some(next);
+            self.stack_persistence = Some(next);
         } else {
-            warn!("named collection state writer is stopping");
+            warn!("named stack state writer is stopping");
         }
     }
 
-    pub fn finish_collection_state_writer(&mut self) {
-        if let Some(writer) = self.collection_state_writer.take() {
+    pub fn finish_stack_state_writer(&mut self) {
+        if let Some(writer) = self.stack_state_writer.take() {
             if let Err(error) = writer.finish() {
-                warn!(%error, "could not flush named collection state");
+                warn!(%error, "could not flush named stack state");
             }
         }
     }
@@ -3182,6 +3246,8 @@ impl Niri {
         );
 
         self.layout.add_output(output.clone(), layout_config);
+        #[cfg(feature = "dbus")]
+        self.schedule_stack_restore_notice();
 
         let lock_render_state = if matches!(self.lock_state, LockState::Locked(_)) {
             // We haven't rendered anything yet so it's as good as locked.
@@ -3797,7 +3863,7 @@ impl Niri {
                 .find_map(|p| {
                     if self
                         .layout
-                        .collection_switch_involves_workspace(output, p.workspace)
+                        .stack_switch_involves_workspace(output, p.workspace)
                         || !self.promotion_can_receive_input(p)
                     {
                         return None;
@@ -4045,10 +4111,10 @@ impl Niri {
         };
 
         let target_output = target_workspace.current_output();
-        // A hidden collection's local workspace index is not an index on the active monitor.
-        // Collection selection makes it visible; index-only upstream operations cannot address
+        // A hidden stack's local workspace index is not an index on the active monitor.
+        // Stack selection makes it visible; index-only upstream operations cannot address
         // a hidden stack safely.
-        if self.layout.collection_overview_is_enabled()
+        if self.layout.stack_overview_is_enabled()
             && target_output.is_none()
             && self.layout.active_output().is_some()
         {
@@ -4923,16 +4989,16 @@ impl Niri {
             self.layout
                 .render_interactive_move_for_output(ctx.r(), output, &mut |elem| push(elem.into()));
 
-            if !self.layout.collection_overview_is_open() {
+            if !self.layout.stack_overview_is_open() {
                 mon.render_insert_hint_between_workspaces(ctx.renderer, &mut |elem| {
                     push(elem.into())
                 });
             }
 
             mon.render_pinned(ctx.r(), focus_ring, &mut |elem| push(elem.into()));
-            if self.layout.collection_overview_is_open() {
+            if self.layout.stack_overview_is_open() {
                 self.layout
-                    .render_collection_overview(ctx.r(), output, focus_ring, &mut |elem| {
+                    .render_stack_overview(ctx.r(), output, focus_ring, &mut |elem| {
                         push(elem.into())
                     });
             } else {
@@ -4943,12 +5009,12 @@ impl Niri {
             }
             // All stacks are drawn as columns there, the outgoing one included.
             let switch_workspace = (!self.layout.stacks_view_is_shown())
-                .then(|| self.layout.collection_switch_render_workspace(output))
+                .then(|| self.layout.stack_switch_render_workspace(output))
                 .flatten();
             mon.render_workspaces(
                 ctx.r(),
                 focus_ring,
-                self.layout.collection_overview_has_side_columns(output),
+                self.layout.stack_overview_has_side_columns(output),
                 switch_workspace,
                 &mut |elem| push(elem.into()),
             );
@@ -4974,7 +5040,7 @@ impl Niri {
             self.layout
                 .render_interactive_move_for_output(ctx.r(), output, &mut |elem| push(elem.into()));
 
-            if !self.layout.collection_overview_is_open() {
+            if !self.layout.stack_overview_is_open() {
                 mon.render_insert_hint_between_workspaces(ctx.renderer, &mut |elem| {
                     push(elem.into())
                 });
@@ -4999,9 +5065,9 @@ impl Niri {
             }
 
             mon.render_pinned(ctx.r(), focus_ring, &mut |elem| push(elem.into()));
-            if self.layout.collection_overview_is_open() {
+            if self.layout.stack_overview_is_open() {
                 self.layout
-                    .render_collection_overview(ctx.r(), output, focus_ring, &mut |elem| {
+                    .render_stack_overview(ctx.r(), output, focus_ring, &mut |elem| {
                         push(elem.into())
                     });
             } else {
@@ -5012,12 +5078,12 @@ impl Niri {
             }
             // All stacks are drawn as columns there, the outgoing one included.
             let switch_workspace = (!self.layout.stacks_view_is_shown())
-                .then(|| self.layout.collection_switch_render_workspace(output))
+                .then(|| self.layout.stack_switch_render_workspace(output))
                 .flatten();
             mon.render_workspaces(
                 ctx.r(),
                 focus_ring,
-                self.layout.collection_overview_has_side_columns(output),
+                self.layout.stack_overview_has_side_columns(output),
                 switch_workspace,
                 &mut |elem| push(elem.into()),
             );
@@ -5150,23 +5216,23 @@ impl Niri {
             if let Some(mapped) = self.mapped_layer_surfaces.get(&p.layer) {
                 let Some((fit_scale, fit_offset)) = self
                     .layout
-                    .collection_switch_transform_for_workspace(output, p.workspace)
+                    .stack_switch_transform_for_workspace(output, p.workspace)
                 else {
                     continue;
                 };
                 let origin = self.promoted_surface_origin(p);
-                let desk_x_offset = self
+                let stack_x_offset = self
                     .layout
-                    .collection_switch_workspace_x_offset(output, p.workspace);
-                let viewport = desk_x_offset.and_then(|x_offset| {
-                    let desk_bounds = Rectangle::new(
+                    .stack_switch_workspace_x_offset(output, p.workspace);
+                let viewport = stack_x_offset.and_then(|x_offset| {
+                    let stack_bounds = Rectangle::new(
                         Point::from((x_offset, 0.)).to_physical_precise_round(output_scale),
                         output_size.to_physical_precise_round(output_scale),
                     );
-                    output_bounds.intersection(desk_bounds)
+                    output_bounds.intersection(stack_bounds)
                 });
                 let mut draw = |elem| {
-                    if desk_x_offset.is_some() {
+                    if stack_x_offset.is_some() {
                         let Some(viewport) = viewport else {
                             return;
                         };
@@ -5501,7 +5567,7 @@ impl Niri {
             );
         }
 
-        // Include collection previews when the overview is open: the same window can then be
+        // Include stack previews when the overview is open: the same window can then be
         // rendered on more than one output. The render states determine its primary output.
         //
         // The reason to do this at all is that it keeps track of whether the surface is visible or
@@ -7075,8 +7141,8 @@ impl Niri {
                             return;
                         }
                     }
-                    // Other collection previews keep hover metadata without changing keyboard
-                    // selection, including collections currently shown on a different output.
+                    // Other stack previews keep hover metadata without changing keyboard
+                    // selection, including stacks currently shown on a different output.
                     let on_pointer_output = self.layout.windows().any(|(monitor, mapped)| {
                         monitor.is_some_and(|mon| new_focus.output.as_ref() == Some(mon.output()))
                             && mapped.window == *window
@@ -7397,7 +7463,7 @@ niri_render_elements! {
 
 niri_render_elements! {
     OutputRenderElements<R> => {
-        CollectionOverview = crate::layout::CollectionOverviewRenderElement<R>,
+        StackOverview = crate::layout::StackOverviewRenderElement<R>,
         Monitor = MonitorRenderElement<R>,
         RescaledTile = RescaleRenderElement<TileRenderElement<R>>,
         LayerSurface = LayerSurfaceRenderElement<R>,

@@ -139,15 +139,15 @@ fn origin_survives_scratchpad_overlay_cycle_and_restores_floating_state() {
 }
 
 #[test]
-fn restore_handles_hidden_collection_and_all_outputs_unplugged() {
+fn restore_handles_hidden_stack_and_all_outputs_unplugged() {
     let mut options = Options::default();
-    options.layout.collections.enabled = true;
+    options.layout.stacks.enabled = true;
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     Op::AddOutput(1).apply(&mut layout);
     layout.set_workspace_name("original".into(), None);
     add_window(&mut layout, 1);
     layout.move_window_to_scratchpad(Some(&1));
-    layout.create_collection(Some("another".into()));
+    layout.create_stack(Some("another".into()));
     let unplugged = output(&layout, 1);
     layout.remove_output(&unplugged);
     layout.restore_current_workspace_hidden_windows();
@@ -197,9 +197,9 @@ fn restore_expired_unnamed_workspace_uses_current_workspace() {
 }
 
 #[test]
-fn pinned_window_survives_workspace_collection_and_output_switches() {
+fn pinned_window_survives_workspace_stack_and_output_switches() {
     let mut options = Options::default();
-    options.layout.collections.enabled = true;
+    options.layout.stacks.enabled = true;
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     Op::AddOutput(1).apply(&mut layout);
     Op::AddOutput(2).apply(&mut layout);
@@ -215,7 +215,7 @@ fn pinned_window_survives_workspace_collection_and_output_switches() {
         .pinned_workspace
         .has_window(&1));
 
-    layout.create_collection(Some("other".into()));
+    layout.create_stack(Some("other".into()));
     assert!(layout
         .monitors()
         .find(|mon| mon.output_name() == "output1")
@@ -422,7 +422,7 @@ fn unpinning_into_the_last_workspace_keeps_an_empty_tail() {
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
     layout.toggle_window_pinned(Some(&1));
-    layout.create_collection(Some("other".into()));
+    layout.create_stack(Some("other".into()));
     add_window(&mut layout, 2);
     layout.switch_workspace_down();
     layout.toggle_window_pinned(Some(&1));
@@ -432,12 +432,12 @@ fn unpinning_into_the_last_workspace_keeps_an_empty_tail() {
 }
 
 #[test]
-fn pin_returns_after_last_output_disconnects_from_a_different_collection() {
+fn pin_returns_after_last_output_disconnects_from_a_different_stack() {
     let mut layout = Layout::default();
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
     layout.toggle_window_pinned(Some(&1));
-    layout.create_collection(Some("other".into()));
+    layout.create_stack(Some("other".into()));
     let disconnected = output(&layout, 1);
     layout.remove_output(&disconnected);
     assert!(layout.has_window(&1));
@@ -456,7 +456,7 @@ fn removing_output_with_pinned_window_keeps_monitor_workspace_on_replug() {
     for empty_workspace_above_first in [false, true] {
         let mut options = Options::default();
         options.layout.empty_workspace_above_first = empty_workspace_above_first;
-        options.layout.collections.enabled = false;
+        options.layout.stacks.enabled = false;
         let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
 
         check_ops_on_layout(
@@ -494,7 +494,7 @@ fn removing_output_with_shown_scratchpad_keeps_monitor_workspace_on_replug() {
     for empty_workspace_above_first in [false, true] {
         let mut options = Options::default();
         options.layout.empty_workspace_above_first = empty_workspace_above_first;
-        options.layout.collections.enabled = false;
+        options.layout.stacks.enabled = false;
         let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
 
         check_ops_on_layout(
@@ -533,10 +533,10 @@ fn removing_output_with_shown_scratchpad_keeps_monitor_workspace_on_replug() {
 
 #[test]
 fn dnd_hold_on_pinned_window_focuses_the_overlay_without_workspace_lookup() {
-    for collections_enabled in [false, true] {
+    for stacks_enabled in [false, true] {
         for is_scratchpad in [false, true] {
             let mut options = Options::default();
-            options.layout.collections.enabled = collections_enabled;
+            options.layout.stacks.enabled = stacks_enabled;
             let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
             Op::AddOutput(1).apply(&mut layout);
             add_window(&mut layout, 1);
@@ -595,7 +595,7 @@ fn dragging_a_pin_to_another_output_keeps_it_sticky() {
         .pinned_workspace
         .has_window(&1));
     layout.switch_workspace_down();
-    layout.create_collection(Some("after-drag".into()));
+    layout.create_stack(Some("after-drag".into()));
     assert!(layout
         .monitor_for_output(&second)
         .unwrap()
@@ -672,7 +672,7 @@ fn pinned_overlay_can_be_resized_interactively() {
 #[test]
 fn popup_bounds_and_pointer_focus_handle_overlay_and_hidden_windows() {
     let mut options = Options::default();
-    options.layout.collections.enabled = true;
+    options.layout.stacks.enabled = true;
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);
@@ -680,7 +680,7 @@ fn popup_bounds_and_pointer_focus_handle_overlay_and_hidden_windows() {
     add_window(&mut layout, 2);
     layout.move_window_to_scratchpad(Some(&2));
     add_window(&mut layout, 3);
-    layout.create_collection(Some("hidden-parent".into()));
+    layout.create_stack(Some("hidden-parent".into()));
     let _ = layout.popup_target_rect(&1);
     let _ = layout.popup_target_rect(&2);
     let _ = layout.popup_target_rect(&3);
@@ -691,9 +691,9 @@ fn popup_bounds_and_pointer_focus_handle_overlay_and_hidden_windows() {
 }
 
 #[test]
-fn pin_returns_as_an_overlay_when_its_original_collection_reconnects() {
+fn pin_returns_as_an_overlay_when_its_original_stack_reconnects() {
     let mut options = Options::default();
-    options.layout.collections.enabled = true;
+    options.layout.stacks.enabled = true;
     let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
     Op::AddOutput(1).apply(&mut layout);
     add_window(&mut layout, 1);

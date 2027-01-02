@@ -14,21 +14,21 @@ use smithay::utils::Rectangle;
 use super::*;
 
 mod animations;
-#[path = "tests/collection_persistence.rs"]
-mod collection_persistence_tests;
-mod collections;
-mod collections_extra;
 mod fullscreen;
 mod monitor_actions;
 mod scratchpad_pin;
+#[path = "tests/stack_persistence.rs"]
+mod stack_persistence_tests;
 mod stack_screens;
+mod stacks;
+mod stacks_extra;
 
 impl<W: LayoutElement> Default for Layout<W> {
     fn default() -> Self {
         let mut options = Options::default();
-        // The inherited tests specify upstream hotplug semantics. Collections have a separate
+        // The inherited tests specify upstream hotplug semantics. Stacks have a separate
         // enabled suite below, including the same operation generator.
-        options.layout.collections.enabled = false;
+        options.layout.stacks.enabled = false;
         Self::with_options(Clock::with_time(Duration::ZERO), options)
     }
 }
@@ -439,11 +439,11 @@ impl WorkspaceReferenceOp {
 fn resolve_workspace_target(
     layout: &mut Layout<TestWindow>,
     reference: &WorkspaceReferenceOp,
-    show_collection: bool,
+    show_stack: bool,
 ) -> Option<(Option<Output>, usize)> {
     let reference = reference.resolve(layout);
-    if show_collection {
-        layout.show_workspace_collection(&reference);
+    if show_stack {
+        layout.show_workspace_stack(&reference);
     }
     let target = match reference {
         WorkspaceReference::Index(index) => return Some((None, index.saturating_sub(1) as usize)),
@@ -457,12 +457,12 @@ fn resolve_workspace_target(
         }),
     }?;
 
-    // Match Niri::find_output_and_workspace_index: hidden collection workspaces have only a
+    // Match Niri::find_output_and_workspace_index: hidden stack workspaces have only a
     // local index, which cannot safely address a workspace on the active output. Focus actions
-    // reveal the collection before resolving; move/reorder actions do not.
-    if !show_collection
+    // reveal the stack before resolving; move/reorder actions do not.
+    if !show_stack
         && target.0.is_none()
-        && layout.collection_overview_is_enabled()
+        && layout.stack_overview_is_enabled()
         && layout.active_output().is_some()
     {
         return None;
@@ -482,20 +482,20 @@ enum Op {
         layout_config: Option<Box<niri_config::LayoutPart>>,
     },
     RemoveOutput(#[proptest(strategy = "1..=5usize")] usize),
-    CreateCollection(#[proptest(strategy = "prop::option::of(1..=5usize)")] Option<usize>),
-    RenameCollection {
+    CreateStack(#[proptest(strategy = "prop::option::of(1..=5usize)")] Option<usize>),
+    RenameStack {
         #[proptest(strategy = "1..=5u8")]
         reference: u8,
         #[proptest(strategy = "prop::option::of(1..=5usize)")]
         name: Option<usize>,
     },
-    RestoreCollectionState,
-    FocusCollection(#[proptest(strategy = "1..=5u8")] u8),
-    FocusCollectionByName(#[proptest(strategy = "1..=5usize")] usize),
-    FocusCollectionById(#[proptest(strategy = "0..=4usize")] usize),
-    CycleCollection(bool),
+    RestoreStackState,
+    FocusStack(#[proptest(strategy = "1..=5u8")] u8),
+    FocusStackByName(#[proptest(strategy = "1..=5usize")] usize),
+    FocusStackById(#[proptest(strategy = "0..=4usize")] usize),
+    CycleStack(bool),
     SwapWorkspaceWithMonitor(bool),
-    RotateWorkspaceSets(bool),
+    RotateStacks(bool),
     SwapStackWithMonitor(bool),
     TradeStacks(
         #[proptest(strategy = "1..=6usize")] usize,
@@ -504,10 +504,10 @@ enum Op {
     UndoScreenRestore,
     RestoreLastHidden,
     RestoreCurrentWorkspaceHidden,
-    MoveWindowToCollection(#[proptest(strategy = "1..=5u8")] u8),
-    MoveWindowToCollectionByName(#[proptest(strategy = "1..=5usize")] usize),
-    MoveWindowToCollectionById(#[proptest(strategy = "0..=4usize")] usize),
-    MoveWindowToCollectionRelative(bool),
+    MoveWindowToStack(#[proptest(strategy = "1..=5u8")] u8),
+    MoveWindowToStackByName(#[proptest(strategy = "1..=5usize")] usize),
+    MoveWindowToStackById(#[proptest(strategy = "0..=4usize")] usize),
+    MoveWindowToStackRelative(bool),
     FocusOutput(#[proptest(strategy = "1..=5usize")] usize),
     UpdateOutputLayoutConfig {
         #[proptest(strategy = "1..=5usize")]
@@ -910,7 +910,25 @@ enum Op {
     ToggleOverview,
     ToggleStacksView,
     CancelStacksView,
-    RemoveCollection(#[proptest(strategy = "prop::option::of(1..=5u8)")] Option<u8>),
+    StacksTurnGestureBegin(#[proptest(strategy = "1..=5usize")] usize),
+    StacksTurnGestureUpdate {
+        #[proptest(strategy = "-2000f64..2000f64")]
+        delta: f64,
+        timestamp: Duration,
+    },
+    StacksTurnGestureEnd,
+    /// Drag the stack with this index to a place on an output, and maybe drop it.
+    StackDrag {
+        #[proptest(strategy = "0..5usize")]
+        stack: usize,
+        #[proptest(strategy = "1..=5usize")]
+        output: usize,
+        #[proptest(strategy = "0f64..1f64")]
+        x: f64,
+        drop: bool,
+    },
+    StackRename(#[proptest(strategy = "prop::option::of(0..3u8)")] Option<u8>),
+    RemoveStack(#[proptest(strategy = "prop::option::of(1..=5u8)")] Option<u8>),
     UpdateConfig {
         #[proptest(strategy = "arbitrary_layout_part().prop_map(Box::new)")]
         layout_config: Box<niri_config::LayoutPart>,
@@ -920,19 +938,18 @@ enum Op {
 impl Op {
     fn apply(self, layout: &mut Layout<TestWindow>) {
         match self {
-            Op::CreateCollection(name) => {
-                layout.create_collection(name.map(|id| format!("collection{id}")));
+            Op::CreateStack(name) => {
+                layout.create_stack(name.map(|id| format!("stack{id}")));
             }
-            Op::RenameCollection { reference, name } => {
-                layout.set_collection_name(
+            Op::RenameStack { reference, name } => {
+                layout.set_stack_name(
                     &WorkspaceReference::Index(reference),
-                    name.map(|id| format!("desk{id}")),
+                    name.map(|id| format!("stack{id}")),
                 );
             }
-            Op::RestoreCollectionState => {
-                let mut persisted =
-                    crate::layout::collection_persistence::PersistedCollections::empty();
-                persisted.collections = layout.persisted_collection_snapshot();
+            Op::RestoreStackState => {
+                let mut persisted = crate::layout::stack_persistence::PersistedStacks::empty();
+                persisted.stacks = layout.persisted_stack_snapshot();
                 let output_ids: Vec<_> = (1..=5)
                     .filter(|id| {
                         layout
@@ -950,30 +967,30 @@ impl Op {
                 for id in &output_ids {
                     Op::RemoveOutput(*id).apply(layout);
                 }
-                layout.restore_persisted_collections(&mut persisted);
+                layout.restore_persisted_stacks(&mut persisted);
                 for id in output_ids {
                     Op::AddOutput(id).apply(layout);
                 }
             }
-            Op::FocusCollection(index) => {
-                layout.focus_collection(&WorkspaceReference::Index(index));
+            Op::FocusStack(index) => {
+                layout.focus_stack(&WorkspaceReference::Index(index));
             }
-            Op::FocusCollectionByName(index) => {
-                layout.focus_collection(&WorkspaceReference::Name(format!("collection{index}")));
+            Op::FocusStackByName(index) => {
+                layout.focus_stack(&WorkspaceReference::Name(format!("stack{index}")));
             }
-            Op::FocusCollectionById(index) => {
-                let collections = layout.collections();
-                if let Some(collection) = collections.get(index) {
-                    layout.focus_collection(&WorkspaceReference::Id(collection.id));
+            Op::FocusStackById(index) => {
+                let stacks = layout.stacks();
+                if let Some(stack) = stacks.get(index) {
+                    layout.focus_stack(&WorkspaceReference::Id(stack.id));
                 }
             }
             Op::RestoreLastHidden => layout.restore_last_hidden_window(),
             Op::RestoreCurrentWorkspaceHidden => layout.restore_current_workspace_hidden_windows(),
             Op::SwapWorkspaceWithMonitor(next) => layout.swap_workspace_with_monitor(next),
-            Op::RotateWorkspaceSets(next) => layout.rotate_workspace_sets(next),
+            Op::RotateStacks(next) => layout.rotate_stacks(next),
             Op::SwapStackWithMonitor(next) => layout.swap_stack_with_monitor(next),
             Op::TradeStacks(a, b) => {
-                let id = |number: usize| layout.collections().get(number - 1).map(|s| s.id);
+                let id = |number: usize| layout.stacks().get(number - 1).map(|s| s.id);
                 if let (Some(a), Some(b)) = (id(a), id(b)) {
                     layout.trade_stacks(a, b);
                 }
@@ -981,32 +998,30 @@ impl Op {
             Op::UndoScreenRestore => {
                 layout.undo_screen_restore();
             }
-            Op::CycleCollection(next) => {
+            Op::CycleStack(next) => {
                 if next {
-                    layout.focus_collection_next();
+                    layout.focus_stack_next();
                 } else {
-                    layout.focus_collection_previous();
+                    layout.focus_stack_previous();
                 }
             }
-            Op::MoveWindowToCollection(index) => {
-                layout.move_window_to_collection(&WorkspaceReference::Index(index));
+            Op::MoveWindowToStack(index) => {
+                layout.move_window_to_stack(&WorkspaceReference::Index(index));
             }
-            Op::MoveWindowToCollectionByName(index) => {
-                layout.move_window_to_collection(&WorkspaceReference::Name(format!(
-                    "collection{index}"
-                )));
+            Op::MoveWindowToStackByName(index) => {
+                layout.move_window_to_stack(&WorkspaceReference::Name(format!("stack{index}")));
             }
-            Op::MoveWindowToCollectionById(index) => {
-                let collections = layout.collections();
-                if let Some(collection) = collections.get(index) {
-                    layout.move_window_to_collection(&WorkspaceReference::Id(collection.id));
+            Op::MoveWindowToStackById(index) => {
+                let stacks = layout.stacks();
+                if let Some(stack) = stacks.get(index) {
+                    layout.move_window_to_stack(&WorkspaceReference::Id(stack.id));
                 }
             }
-            Op::MoveWindowToCollectionRelative(next) => {
+            Op::MoveWindowToStackRelative(next) => {
                 if next {
-                    layout.move_window_to_collection_next();
+                    layout.move_window_to_stack_next();
                 } else {
-                    layout.move_window_to_collection_previous();
+                    layout.move_window_to_stack_previous();
                 }
             }
             Op::AddOutput(id) => {
@@ -1888,8 +1903,48 @@ impl Op {
             }
             Op::ToggleStacksView => layout.toggle_stacks_view(),
             Op::CancelStacksView => layout.cancel_stacks_view(),
-            Op::RemoveCollection(index) => {
-                layout.remove_collection(index.map(WorkspaceReference::Index).as_ref());
+            Op::StacksTurnGestureBegin(id) => {
+                let name = format!("output{id}");
+                let Some(output) = layout.outputs().find(|o| o.name() == name).cloned() else {
+                    return;
+                };
+                layout.stacks_turn_gesture_begin(&output);
+            }
+            Op::StacksTurnGestureUpdate { delta, timestamp } => {
+                layout.stacks_turn_gesture_update(delta, timestamp);
+            }
+            Op::StacksTurnGestureEnd => {
+                layout.stacks_turn_gesture_end();
+            }
+            Op::StackDrag {
+                stack,
+                output,
+                x,
+                drop,
+            } => {
+                let name = format!("output{output}");
+                let Some(output) = layout.outputs().find(|o| o.name() == name).cloned() else {
+                    return;
+                };
+                let Some(stack) = layout.stacks().get(stack).map(|stack| stack.id) else {
+                    return;
+                };
+                let size = output_size(&output);
+                layout.stack_drag_to(stack, output, Point::from((size.w * x, size.h / 2.)));
+                if drop {
+                    layout.stack_drop();
+                }
+            }
+            Op::StackRename(digit) => {
+                layout.start_stack_rename(None);
+                layout.edit_stack_name(StackNameEdit::Backspace);
+                if let Some(digit) = digit {
+                    layout.edit_stack_name(StackNameEdit::Insert((b'a' + digit) as char));
+                }
+                layout.edit_stack_name(StackNameEdit::Commit);
+            }
+            Op::RemoveStack(index) => {
+                layout.remove_stack(index.map(WorkspaceReference::Index).as_ref());
             }
             Op::ToggleOverview => {
                 layout.toggle_overview();
@@ -1899,7 +1954,7 @@ impl Op {
                     layout: niri_config::Layout::from_part(&layout_config),
                     ..Default::default()
                 };
-                options.layout.collections.enabled = layout.options.layout.collections.enabled;
+                options.layout.stacks.enabled = layout.options.layout.stacks.enabled;
 
                 layout.update_options(options);
             }
@@ -4232,7 +4287,7 @@ proptest! {
             layout: niri_config::Layout::from_part(&layout_config),
             ..Default::default()
         };
-        options.layout.collections.enabled = false;
+        options.layout.stacks.enabled = false;
 
         check_ops_with_options(options, ops);
     }
@@ -4249,7 +4304,7 @@ proptest! {
         ops in prop::collection::vec(any::<Op>(), 0..32),
     ) {
         let mut options = Options::default();
-        options.layout.collections.enabled = true;
+        options.layout.stacks.enabled = true;
         let mut layout = Layout::with_options(Clock::with_time(Duration::ZERO), options);
         Op::AddOutput(1).apply(&mut layout);
         for id in 1..=3 {
@@ -4259,8 +4314,8 @@ proptest! {
         layout.toggle_window_pinned(Some(&1));
         layout.move_window_to_scratchpad(Some(&2));
         // Every case starts with a pin, a hidden scratchpad window, a detached
-        // populated collection and a normal window, rather than mostly empty state.
-        layout.create_collection(Some("property-desk".into()));
+        // populated stack and a normal window, rather than mostly empty state.
+        layout.create_stack(Some("property-desk".into()));
         Op::AddWindow { params: TestWindowParams::new(4) }.apply(&mut layout);
         layout.verify_invariants();
         check_ops_on_layout(&mut layout, ops);

@@ -48,8 +48,8 @@ const WORKSPACE_DND_EDGE_SCROLL_MOVEMENT: f64 = 1500.;
 
 #[derive(Debug)]
 pub struct Monitor<W: LayoutElement> {
-    /// Stable identity of the collection whose stack is leased to this monitor.
-    pub(super) collection_id: Option<u64>,
+    /// Stable identity of the stack whose stack is leased to this monitor.
+    pub(super) stack_id: Option<u64>,
     /// Output for this monitor.
     pub(super) output: Output,
     /// Cached name of the output.
@@ -91,9 +91,9 @@ pub struct Monitor<W: LayoutElement> {
     overview_progress: Option<OverviewProgress>,
     /// The overview zoom while it shows all stacks.
     stacks_zoom: Option<f64>,
-    /// Horizontal translation for an in-progress full-desk collection switch.
-    pub(super) collection_switch_offset_x: f64,
-    pub(super) collection_switch_active: bool,
+    /// Horizontal translation for an in-progress full-stack stack switch.
+    pub(super) stack_switch_offset_x: f64,
+    pub(super) stack_switch_active: bool,
     /// Clock for driving animations.
     pub(super) clock: Clock,
     /// Configurable properties of the layout as received from the parent layout.
@@ -356,7 +356,7 @@ impl<W: LayoutElement> Monitor<W> {
 
         let pinned_workspace = Workspace::new(output.clone(), clock.clone(), options.clone());
         let mut monitor = Self {
-            collection_id: None,
+            stack_id: None,
             output_name: output.name(),
             output,
             scale,
@@ -374,8 +374,8 @@ impl<W: LayoutElement> Monitor<W> {
             overview_open: false,
             overview_progress: None,
             stacks_zoom: None,
-            collection_switch_offset_x: 0.,
-            collection_switch_active: false,
+            stack_switch_offset_x: 0.,
+            stack_switch_active: false,
             workspace_switch: None,
             clock,
             base_options,
@@ -388,14 +388,14 @@ impl<W: LayoutElement> Monitor<W> {
     }
 
     pub fn into_workspaces(self) -> Vec<Workspace<W>> {
-        self.into_collection_workspaces()
+        self.into_stack_workspaces()
             .into_iter()
             .filter(|ws| ws.has_windows_or_name())
             .collect()
     }
 
-    /// Collections retain empty workspace identities across output removal.
-    pub(super) fn into_collection_workspaces(mut self) -> Vec<Workspace<W>> {
+    /// Stacks retain empty workspace identities across output removal.
+    pub(super) fn into_stack_workspaces(mut self) -> Vec<Workspace<W>> {
         let pinned: Vec<_> = self
             .pinned_workspace
             .windows()
@@ -770,7 +770,7 @@ impl<W: LayoutElement> Monitor<W> {
         if self.options.layout.empty_workspace_above_first
             && self.workspaces.len() == 2
             && self.workspaces.iter().all(|workspace| {
-                !workspace.has_workspace_contents() && !workspace.collection_persistent()
+                !workspace.has_workspace_contents() && !workspace.stack_persistent()
             })
         {
             self.workspaces.remove(1);
@@ -1405,7 +1405,7 @@ impl<W: LayoutElement> Monitor<W> {
                 self.add_workspace_top();
             } else if self.workspace_switch.is_none()
                 && self.active_workspace_idx != 0
-                && !self.workspaces[0].collection_persistent()
+                && !self.workspaces[0].stack_persistent()
             {
                 self.workspaces.remove(0);
                 self.active_workspace_idx = self.active_workspace_idx.saturating_sub(1);
@@ -1708,7 +1708,7 @@ impl<W: LayoutElement> Monitor<W> {
         let static_offset = static_offset
             .to_physical_precise_round(scale)
             .to_logical(scale);
-        let collection_switch_offset_x = self.collection_switch_offset_x;
+        let stack_switch_offset_x = self.stack_switch_offset_x;
 
         let first_ws_y = -self.workspace_render_idx() * ws_height_with_gap;
         let first_ws_y = round_logical_in_physical(scale, first_ws_y);
@@ -1716,7 +1716,7 @@ impl<W: LayoutElement> Monitor<W> {
         // Return position for one-past-last workspace too.
         (0..=self.workspaces.len()).map(move |idx| {
             let y = first_ws_y + idx as f64 * ws_height_with_gap;
-            let loc = Point::from((collection_switch_offset_x, y)) + static_offset;
+            let loc = Point::from((stack_switch_offset_x, y)) + static_offset;
 
             // Even though all components that go into loc are rounded to physical pixels, the
             // floating point addition may lose precision. This can result for example in the
@@ -1762,7 +1762,7 @@ impl<W: LayoutElement> Monitor<W> {
             .filter(move |(_ws, geo)| !cull || geo.intersection(output_geo).is_some())
     }
 
-    /// Return the closest workspace immediately outside the visible desk stack in each
+    /// Return the closest workspace immediately outside the visible stack stack in each
     /// direction. Overview scrolling renders these workspaces only after they enter the output,
     /// so their render elements and imports can be prepared ahead of that first reveal.
     pub(super) fn overview_prewarm_candidates(&self) -> Vec<(WorkspaceId, u64)> {
@@ -1977,7 +1977,7 @@ impl<W: LayoutElement> Monitor<W> {
         mut ctx: RenderCtx<R>,
         focus_ring: bool,
         overview_has_side_columns: bool,
-        collection_switch_workspace: Option<(&Workspace<W>, f64)>,
+        stack_switch_workspace: Option<(&Workspace<W>, f64)>,
         push: &mut dyn FnMut(MonitorRenderElement<R>),
     ) {
         let _span = tracy_client::span!("Monitor::render_workspaces");
@@ -1998,7 +1998,7 @@ impl<W: LayoutElement> Monitor<W> {
         // FIXME: use proper bounds after fixing the Crop element.
         let crop_bounds = if self.workspace_switch.is_some()
             || self.overview_progress.is_some()
-            || self.collection_switch_active
+            || self.stack_switch_active
         {
             Rectangle::new(
                 Point::from((-i32::MAX / 2, 0)),
@@ -2036,10 +2036,10 @@ impl<W: LayoutElement> Monitor<W> {
         // full-width overview rows, including partially visible scrolling windows.
         let clip_to_workspace = overview_has_side_columns
             && self.overview_progress.is_some()
-            && !self.collection_switch_active;
+            && !self.stack_switch_active;
 
         for (ws, geo) in self.workspaces_with_render_geo() {
-            let viewport = if self.collection_switch_active {
+            let viewport = if self.stack_switch_active {
                 let output_bounds = Rectangle::from_size(output_size(&self.output))
                     .to_physical_precise_round(scale);
                 output_bounds.intersection(geo.to_physical_precise_round(scale))
@@ -2091,12 +2091,12 @@ impl<W: LayoutElement> Monitor<W> {
             ws.render_scrolling(ctx.r(), xray_pos, focus_ring, push!());
         }
 
-        if let Some((workspace, x_offset)) = collection_switch_workspace {
-            self.render_collection_switch_workspace(ctx.r(), workspace, x_offset, focus_ring, push);
+        if let Some((workspace, x_offset)) = stack_switch_workspace {
+            self.render_stack_switch_workspace(ctx.r(), workspace, x_offset, focus_ring, push);
         }
     }
 
-    fn render_collection_switch_workspace<R: NiriRenderer>(
+    fn render_stack_switch_workspace<R: NiriRenderer>(
         &self,
         mut ctx: RenderCtx<R>,
         workspace: &Workspace<W>,
@@ -2128,8 +2128,7 @@ impl<W: LayoutElement> Monitor<W> {
             Point::from((-i32::MAX / 2, 0)),
             Size::from((i32::MAX, source_height)),
         );
-        let (fitted_scale, fitted_offset) =
-            super::collection_switch_fit(zoomed_size, source_size, 0.);
+        let (fitted_scale, fitted_offset) = super::stack_switch_fit(zoomed_size, source_size, 0.);
         let fitted_offset = zoomed_loc + fitted_offset;
         let offset = fitted_offset.to_physical_precise_round(scale);
         let xray_pos = XrayPos::new(fitted_offset, fitted_scale);
@@ -2549,7 +2548,7 @@ impl<W: LayoutElement> Monitor<W> {
                     || self
                         .workspaces
                         .iter()
-                        .any(|workspace| workspace.collection_persistent()),
+                        .any(|workspace| workspace.stack_persistent()),
                 "two empty workspaces require a retained persisted slot"
             )
         }

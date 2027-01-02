@@ -8,7 +8,7 @@ use super::Fixture;
 fn lock_state_is_sent_once_per_change_and_only_to_nacre_streams() {
     let mut f = Fixture::new();
     let server = crate::ipc::server::IpcServer::start(&f.niri().event_loop, None).unwrap();
-    let nacre = server.subscribe_collection_events();
+    let nacre = server.subscribe_stack_events();
     let standard = server.subscribe_standard_events();
     f.niri().ipc_server = Some(server);
 

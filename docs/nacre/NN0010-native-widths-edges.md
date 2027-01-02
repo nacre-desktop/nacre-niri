@@ -17,7 +17,7 @@ than one as one logical pixel. Height and maximum constraints remain effective;
 fixed or contradictory minimum/maximum widths are preserved. Parent/transient
 windows are excluded. Floating and policy-disabled windows see the original
 constraints. No X11 property or cached XDG constraint is rewritten. Reload
-updates policy on windows in every workspace, including detached collections,
+updates policy on windows in every workspace, including detached stacks,
 before recalculating layout.
 
 Satellite forwards XDG minimum/maximum sizes, but not `_NET_WM_WINDOW_TYPE`.
@@ -96,7 +96,7 @@ tested snapshot. Every check below returned zero:
 - Real managed satellite (`7bf5e0dcb0d4250860b24b04a6cb3ddeada515d0`), Xwayland,
   and Xlib proof at scale 1.5: tiled/floating/config-off geometry and unchanged
   raw minimum, maximum, height, increment, and aspect hints.
-- Collection operation and edge geometry properties: 100,000 cases each;
+- Stack operation and edge geometry properties: 100,000 cases each;
   the width policy property also runs 100,000 cases in the normal suite.
 - Rust 1.85 all-target compatibility and the full randomized/slow workflow with
   `RUN_SLOW_TESTS=1` and `PROPTEST_CASES=200000`: 284 passed.

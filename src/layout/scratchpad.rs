@@ -151,7 +151,7 @@ impl<W: LayoutElement> Layout<W> {
             return;
         };
         // Preserve the original workspace when a shown scratchpad overlay is hidden again.
-        // Ordinary windows have a stable workspace ID even when its collection is hidden.
+        // Ordinary windows have a stable workspace ID even when its stack is hidden.
         let origin = self
             .scratchpad_origins
             .iter()
@@ -342,7 +342,7 @@ impl<W: LayoutElement> Layout<W> {
                     is_floating,
                 );
             } else {
-                // Detached collections and the no-output stack have no monitor. In particular,
+                // Detached stacks and the no-output stack have no monitor. In particular,
                 // do not unwrap current_output() merely to restore an ordinary window.
                 let workspace = self
                     .workspaces_mut()

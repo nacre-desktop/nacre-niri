@@ -24,10 +24,10 @@ these actions or properties.
 - `scratchpad-show-window ID` selects a specific saved window.
 
 A dedicated detached workspace reuses the workspace storage and no-output
-lifecycle established by collections; it does not implement another tile layout.
+lifecycle established by stacks; it does not implement another tile layout.
 Hidden windows are excluded from ordinary workspace views and the recent-window
 switcher. The overview provides a scratchpad section. Window IPC exposes
-`is_hidden`; it remains false for ordinary detached collection windows. Moving a
+`is_hidden`; it remains false for ordinary detached stack windows. Moving a
 shown scratchpad window to a workspace/output or requesting tiled/fullscreen mode
 returns it to ordinary window use.
 
@@ -35,7 +35,7 @@ returns it to ordinary window use.
 
 `toggle-window-pinned` pins the focused window (IPC also accepts an optional ID).
 Tiled windows become floating. The output owns pinned windows above its workspace
-stack, so switching workspace or collection does not hide them. An overlay moves
+stack, so switching workspace or stack does not hide them. An overlay moves
 to a surviving output on disconnect, or waits for the first output to return.
 Window IPC exposes
 `is_pinned`. Overlays stay floating; unpin before requesting tiled, fullscreen or
@@ -55,7 +55,7 @@ fork overlay; its audit is `nacre-niri-unsupported.json`.
 ## Validation
 
 Acceptance requires layout operations and targeted hide/show, pin/workspace/
-collection and hotplug regressions; headless compositor actions and IPC state;
+stack and hotplug regressions; headless compositor actions and IPC state;
 100,000 or more randomized layout cases; compositor tests, format, Clippy and
 release build on dev-1; and Nacre generation tests plus its desktop workflow.
 Exact results and task commits are recorded in `.lead/report.md` by the task lead.

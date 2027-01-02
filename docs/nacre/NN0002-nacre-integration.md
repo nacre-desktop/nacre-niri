@@ -30,14 +30,14 @@ or bindings to Nacre commands.
 | Generated `host.kdl`: no-CSD, 12-pixel gap (overridden to 6), half-width default, 1/3–1/2–2/3–full presets, thin focus ring, touchpad tuning, named Nacre app width, and host bindings | BUILT-IN DEFAULT for no-CSD/layout/touchpad behavior; STAYS IN NACRE for app-specific rules and Nacre command bindings | Ship the effective desktop values in the fork. Portable direct niri actions `Super+Tab` (overview), `Super+M` (maximize-column), `Super+R` (preset width; already represented by `Mod+R` on TTY), and Shift+wheel focus belong in the fork default. |
 | Generated `wallpaper.kdl` and `niri/wallpaper.kdl`: transparent background, wallpaper layer placement behind overview, overview workspace shadow | BUILT-IN DEFAULT | This is reusable compositor presentation behavior for Nacre/Bead wallpaper surfaces and needs no Nacre command or private path. The fork default includes it. |
 | Generated `window-rules.kdl`, `niri/window-rules.kdl`, and compositor-contract output: generic rounded geometry, shadow/blur, Thunar/Dolphin/widgets/lock preview geometry, Nacre app floating rules, generic portal/control windows, PiP, and Pearl chrome | BUILT-IN DEFAULT for effective generic desktop rules and Pearl protocol; STAYS IN NACRE for product/app-specific rules | Ship the effective 10-pixel clipped corners (excluding Pearl), general shadow and background blur, and blur for the generated Nacre layer namespaces. Pearl rules later disable shadow/blur and decoration effects. Nacre keeps its file-manager, control, lock-preview, and other app-specific geometry. |
-| Generated `bindings.kdl` and `niri/bindings.kdl`: workspace/window navigation plus Nacre launcher, palette, clipboard, widgets, power, lock, files, terminal, AI, settings, screenshot, and helper actions | BUILT-IN DEFAULT for portable direct niri actions; STAYS IN NACRE for Nacre commands and owner overrides | The fork defaults include overview toggle on `Super+Tab` and collection navigation on `Super+Ctrl+Tab` / `Super+Ctrl+Shift+Tab` (NN0005; the fork overlay replaces the stock host overview binding), maximize-column on `Super+M`, preset width on the existing TTY `Mod+R` action, and the existing Shift+wheel column focus with the owner's cooldown. Binds to Nacre commands and the user's own `Super+Ctrl+Q`, `Super+Tab`, and screenshot/preview overrides remain in Nacre and external `custom.kdl`. |
+| Generated `bindings.kdl` and `niri/bindings.kdl`: workspace/window navigation plus Nacre launcher, palette, clipboard, widgets, power, lock, files, terminal, AI, settings, screenshot, and helper actions | BUILT-IN DEFAULT for portable direct niri actions; STAYS IN NACRE for Nacre commands and owner overrides | The fork defaults include overview toggle on `Super+Tab` and stack navigation on `Super+Ctrl+Tab` / `Super+Ctrl+Shift+Tab` (NN0005; the fork overlay replaces the stock host overview binding), maximize-column on `Super+M`, preset width on the existing TTY `Mod+R` action, and the existing Shift+wheel column focus with the owner's cooldown. Binds to Nacre commands and the user's own `Super+Ctrl+Q`, `Super+Tab`, and screenshot/preview overrides remain in Nacre and external `custom.kdl`. |
 | Generated `colors.kdl` and owner's palette include | STAYS IN NACRE | Palette colors and preserving owner-selected ring/border state are theme policy. The fork does not copy palette values. |
 | Generated `keyboard.kdl` | STAYS IN NACRE | XKB layout/model/options are locale and device policy. |
-| NN0001 collection registry and Nacre generated `workspaces.kdl` / `niri_workspace_policy.rs` | NATIVE (NN0001) for collection storage and output restoration; STAYS IN NACRE for named workspace policy | NN0001 owns stable collections, hidden stacks, original-output identity, and restoring the original collection when a monitor returns. It does not choose Nacre's fixed numeric slots/names or decide per-profile routing. The helper may continue applying that Nacre policy over the native collection API. |
-| Generated `monitor-workspace-actions.kdl`, `workspace-visitors.kdl`, and `niri/monitor-workspace-actions.kdl`, `niri/workspace-visitors.kdl` | STAYS IN NACRE | Nacre's helper implements monitor send/swap/rotate and visitor adoption/bring policy using niri IPC. NN0001 supplies generic collection primitives and origin identity; it does not supply those Nacre policy operations or bindings. |
+| NN0001 stack registry and Nacre generated `workspaces.kdl` / `niri_workspace_policy.rs` | NATIVE (NN0001) for stack storage and output restoration; STAYS IN NACRE for named workspace policy | NN0001 owns stable stacks, hidden stacks, original-output identity, and restoring the original stack when a monitor returns. It does not choose Nacre's fixed numeric slots/names or decide per-profile routing. The helper may continue applying that Nacre policy over the native stack API. |
+| Generated `monitor-workspace-actions.kdl`, `workspace-visitors.kdl`, and `niri/monitor-workspace-actions.kdl`, `niri/workspace-visitors.kdl` | STAYS IN NACRE | Nacre's helper implements monitor send/swap/rotate and visitor adoption/bring policy using niri IPC. NN0001 supplies generic stack primitives and origin identity; it does not supply those Nacre policy operations or bindings. |
 | `nacre-niri-widths.service`, `niri_widths.rs`, width CLI/runtime/X11 modules | NATIVE, deferred to a later NN width-policy unit | The helper relaxes horizontal X11 minimum-size hints only for ordinary tiled windows, preserves fixed/max/height/increment/aspect hints, and restores constraints when floating or stopped. A default width alone is not equivalent. Keep the helper active until native parity is demonstrated. |
-| `niri_hover_probe.rs`, hover pointer support, patched overview-hover binary/source under the private companion checkout, session runtime verification | NATIVE (NN0002) | The default-on `nacre.overview-hover` flag enables opt-in hover metadata and zero-scroll pointer selection. Hidden collection previews report metadata without changing keyboard focus. Nacre selects the fork instead of its patched companion; the proof probe stays developer tooling. Explicit flag-off uses upstream behavior and a rejected hover-stream handshake falls back to standard events. |
-| `niri-redock-*` state artifacts and Nacre panel/Pearl redock behavior | STAYS IN NACRE | Inspection of the artifacts and `test_panel_redock_motion.py` shows this is Nacre UI restoration/motion testing, not a runtime compositor helper that remembers window outputs. NN0001 collection-origin restoration is a separate capability for workspace stacks after output unplug/replug; it does not replace panel redock animation or restore. Keep the UI behavior and its tests in Nacre; no later native unit is proposed. |
+| `niri_hover_probe.rs`, hover pointer support, patched overview-hover binary/source under the private companion checkout, session runtime verification | NATIVE (NN0002) | The default-on `nacre.overview-hover` flag enables opt-in hover metadata and zero-scroll pointer selection. Hidden stack previews report metadata without changing keyboard focus. Nacre selects the fork instead of its patched companion; the proof probe stays developer tooling. Explicit flag-off uses upstream behavior and a rejected hover-stream handshake falls back to standard events. |
+| `niri-redock-*` state artifacts and Nacre panel/Pearl redock behavior | STAYS IN NACRE | Inspection of the artifacts and `test_panel_redock_motion.py` shows this is Nacre UI restoration/motion testing, not a runtime compositor helper that remembers window outputs. NN0001 stack-origin restoration is a separate capability for workspace stacks after output unplug/replug; it does not replace panel redock animation or restore. Keep the UI behavior and its tests in Nacre; no later native unit is proposed. |
 | `niri_acceptance_monitor.rs`, acceptance systemd watcher, and acceptance tests | STAYS IN NACRE / test harness | This monitors Nacre's generated runtime acceptance conditions and session recovery. It is not end-user compositor behavior and should not run as a fork feature. Keep it in Nacre CI/acceptance tooling. |
 | `bead-pearls.kdl` and Nacre's embedded Pearl fragment | BUILT-IN DEFAULT | Pearl bootstrap/floating/opacity and chrome exclusions implement the Pearl window protocol, not a theme or Nacre command. Retain the N0103 include order so custom overrides apply after managed fragments. |
 | `unsupported.json` (32 records) | STAYS IN NACRE except any item explicitly replaced by a shipped native feature | It is an audit of Nacre's Hyprland-to-niri translation, not a compositor config. The 20 missing/consuming bindings, 7 app window rules, 2 extensions, backend config, unbind, and cursor event remain Nacre capability metadata. Existing reasons identify unavailable hide/trash, pin/pseudo, split toggle, scratchpad/keymap/resize, panel drag, non-consuming Escape, and backend-specific cursor behavior. Nacre may remove a record only when the corresponding behavior is actually implemented and covered. |
@@ -74,10 +74,10 @@ is not removed merely because a similar-looking rule exists.
 
 | Candidate | NN disposition | Rationale / follow-up |
 | --- | --- | --- |
-| NN0001 collection registry and output restoration | Landed/base | Fork owns stable collection identities, hidden stacks and restoration to an original output after hotplug. Nacre retains fixed workspace naming/routing, visitor policy and monitor actions. |
+| NN0001 stack registry and output restoration | Landed/base | Fork owns stable stack identities, hidden stacks and restoration to an original output after hotplug. Nacre retains fixed workspace naming/routing, visitor policy and monitor actions. |
 | Proportional widths for X11/Xwayland clients | Later NN width-policy unit (unassigned) | Requires reliable Xwayland identification and tiled-only constraint handling with fixed-size/floating/max-hint parity. A placement rule cannot replace this contract. NN0003 is separately reserved for packaging. |
 | Overview hover events/behavior | NN0002 | Ported against NN0001, including camera preservation, opt-in events and reload/off-state cleanup. |
-| Redock of Nacre Pearl/panel UI | STAYS IN NACRE | The state artifacts are test/experiment evidence; the runtime behavior is Nacre panel restoration and motion, unrelated to compositor workspace collection output identity. |
+| Redock of Nacre Pearl/panel UI | STAYS IN NACRE | The state artifacts are test/experiment evidence; the runtime behavior is Nacre panel restoration and motion, unrelated to compositor workspace stack output identity. |
 | Remaining `unsupported.json` items | Later N-units only when a small native implementation has an end-user value | Most are absent niri concepts or Nacre command mappings. They remain Nacre-owned metadata until separately designed and tested. |
 
 NN0008 adds native scratchpad/hide and pinned floating windows behind independent
@@ -112,15 +112,15 @@ The `unsupported.json` inventory (32 records), exhaustively grouped:
 | 1 | `hypr/conf/cursor.lua` event | STAYS IN NACRE; backend-specific cursor event is not emitted. |
 
 NN0002's hover flag defaults on in the configuration model. Explicit opt-out is
-`nacre { overview-hover false; }`. Collections use the independent NN0001 flag
-`layout { collections { on false; } }`.
+`nacre { overview-hover false; }`. Stacks use the independent NN0001 flag
+`layout { stacks { on false; } }`.
 The raw IPC request is the JSON string `"NacreCapabilities"`; the reply is
-`{"Ok":{"NacreCapabilities":{"workspace_collections":true,"proportional_x11_widths":false,"overview_hover":true}}}`
+`{"Ok":{"NacreCapabilities":{"workspace_stacks":true,"proportional_x11_widths":false,"overview_hover":true}}}`
 with booleans reflecting the running configuration. The version suffix is
 `(nacre-niri)`; `niri msg --json nacre-capabilities` prints the feature object.
 N0107 uses binary identity before startup and active IPC flags
 for runtime workarounds. It skips legacy reconnect focus restoration when
-collections are enabled, retains fixed-slot/visitor product policy, and avoids
+stacks are enabled, retains fixed-slot/visitor product policy, and avoids
 actions on hidden workspaces. The width helper remains active in this unit.
 
 NN0035: zero-scroll hover selection (`focus-follows-mouse
@@ -134,8 +134,8 @@ direction or the target is already active. At the edge,
 Pointer hover, clicks and floating windows are unchanged.
 
 Other proposed NN follow-ups are intentionally unassigned: sticky floating
-windows (pin semantics across workspace/collection changes), scratchpad/hide
-actions (explicit collection lifetime and focus rules), and non-consuming input
+windows (pin semantics across workspace/stack changes), scratchpad/hide
+actions (explicit stack lifetime and focus rules), and non-consuming input
 hooks/submaps (input delivery and client isolation). None is a safe config-only
 translation. Panel drag needs a compositor/client protocol design rather than a
 binding substitution. Pseudo/split actions are Hyprland layout concepts; no
@@ -162,7 +162,7 @@ using a byte-matched source snapshot. No installed compositor or live config cha
 | Check | Result |
 | --- | --- |
 | `cargo test --all -j2` | 250 tests/doc tests passed |
-| Collections property test, `PROPTEST_CASES=5000` | Passed |
+| Stacks property test, `PROPTEST_CASES=5000` | Passed |
 | Inherited slow/property suite, `RUN_SLOW_TESTS=1 PROPTEST_CASES=2000` | Passed |
 | `cargo clippy --all --all-targets -j2` | Passed; five inherited warnings, no new warnings |
 | Nightly `cargo fmt --all -- --check` | Passed |

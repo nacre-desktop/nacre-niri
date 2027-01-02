@@ -25,7 +25,7 @@ impl<W: LayoutElement> Layout<W> {
         if ring.len() < 2 {
             return;
         }
-        self.cancel_collection_switch();
+        self.cancel_stack_switch();
         let MonitorSet::Normal {
             monitors,
             active_monitor_idx,
@@ -54,15 +54,15 @@ impl<W: LayoutElement> Layout<W> {
 
     /// Move every shown stack to the next screen, with its name, number and windows. Hidden stacks,
     /// pinned windows and the focused screen stay as they are.
-    pub fn rotate_workspace_sets(&mut self, next: bool) {
-        if !self.options.layout.collections.enabled {
+    pub fn rotate_stacks(&mut self, next: bool) {
+        if !self.options.layout.stacks.enabled {
             return;
         }
         let ring = self.physical_monitor_ring();
         if ring.len() < 2 {
             return;
         }
-        self.cancel_collection_switch();
+        self.cancel_stack_switch();
         let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set else {
             return;
         };
@@ -74,7 +74,7 @@ impl<W: LayoutElement> Layout<W> {
         };
         for target in order {
             let (a, b) = two_monitors(monitors, ring[0], target);
-            std::mem::swap(&mut a.collection_id, &mut b.collection_id);
+            std::mem::swap(&mut a.stack_id, &mut b.stack_id);
             std::mem::swap(&mut a.workspaces, &mut b.workspaces);
             std::mem::swap(&mut a.active_workspace_idx, &mut b.active_workspace_idx);
             std::mem::swap(&mut a.previous_workspace_id, &mut b.previous_workspace_id);
@@ -86,8 +86,8 @@ impl<W: LayoutElement> Layout<W> {
             rebind_stack(monitor);
         }
         // These name the stack to go back to on a screen, which the rotation has just replaced.
-        self.collection_returns.clear();
-        self.clean_up_collections();
+        self.stack_returns.clear();
+        self.clean_up_stacks();
     }
 }
 

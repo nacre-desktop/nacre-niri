@@ -44,13 +44,13 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
             action: action.clone(),
         },
         Msg::Workspaces => Request::Workspaces,
-        Msg::Collections => Request::Collections,
+        Msg::Stacks => Request::Stacks,
         Msg::Windows => Request::Windows,
         Msg::Layers => Request::Layers,
         Msg::KeyboardLayouts => Request::KeyboardLayouts,
-        Msg::EventStream { collections } => {
-            if *collections {
-                Request::EventStreamWithCollections
+        Msg::EventStream { stacks } => {
+            if *stacks {
+                Request::EventStreamWithStacks
             } else {
                 Request::EventStream
             }
@@ -411,9 +411,9 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
                 println!("{is_active}{idx}{name}");
             }
         }
-        Msg::Collections => {
-            let Response::Collections(response) = response else {
-                bail!("unexpected response: expected Collections, got {response:?}");
+        Msg::Stacks => {
+            let Response::Stacks(response) = response else {
+                bail!("unexpected response: expected Stacks, got {response:?}");
             };
             let response = serde_json::to_string(&response).context("error formatting response")?;
             println!("{response}");
@@ -462,11 +462,11 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
                     Event::WorkspacesChanged { workspaces } => {
                         println!("Workspaces changed: {workspaces:?}");
                     }
-                    Event::CollectionsChanged { collections } => {
-                        println!("Collections changed: {collections:?}");
+                    Event::StacksChanged { stacks } => {
+                        println!("Stacks changed: {stacks:?}");
                     }
-                    Event::CollectionActivated { id } => {
-                        println!("Collection activated: {id}");
+                    Event::StackActivated { id } => {
+                        println!("Stack activated: {id}");
                     }
                     Event::WorkspaceUrgencyChanged { id, urgent } => {
                         println!("Workspace {id}: urgency changed to {urgent}");
@@ -626,10 +626,7 @@ pub fn handle_msg(mut msg: Msg, json: bool) -> anyhow::Result<()> {
                 return Ok(());
             }
 
-            println!(
-                "Workspace collections: {}",
-                capabilities.workspace_collections
-            );
+            println!("Stacks: {}", capabilities.workspace_stacks);
             println!(
                 "Proportional X11 widths: {}",
                 capabilities.proportional_x11_widths

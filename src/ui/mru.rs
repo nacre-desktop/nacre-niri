@@ -582,7 +582,7 @@ impl WindowMru {
         let config = niri.config.borrow().recent_windows.previews;
         let mut thumbnails = Vec::new();
         for (mon, mapped) in niri.layout.windows() {
-            // Detached collections and scratchpad windows deliberately have no monitor.
+            // Detached stacks and scratchpad windows deliberately have no monitor.
             // Use the global window iterator so output-owned pinned windows participate too.
             let Some(mon) = mon else {
                 continue;

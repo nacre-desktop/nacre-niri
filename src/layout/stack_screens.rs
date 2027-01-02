@@ -38,7 +38,7 @@ impl<W: LayoutElement> Layout<W> {
     pub(super) fn current_arrangement(&self) -> Option<Arrangement> {
         let screens: Vec<_> = self
             .monitors()
-            .map(|monitor| (OutputId::new(monitor.output()), monitor.collection_id))
+            .map(|monitor| (OutputId::new(monitor.output()), monitor.stack_id))
             .collect();
         (!screens.is_empty()).then_some(Arrangement { screens })
     }
@@ -60,7 +60,7 @@ impl<W: LayoutElement> Layout<W> {
     /// `before` is where they were until now, for undoing it, and `in_use` the focused stack.
     pub(super) fn restore_arrangement(&mut self, before: Option<Arrangement>, in_use: Option<u64>) {
         self.arrangement_undo = None;
-        if !self.options.layout.collections.restore_screens || self.monitors().count() < 2 {
+        if !self.options.layout.stacks.restore_screens || self.monitors().count() < 2 {
             return;
         }
         let outputs: Vec<_> = self.monitors().map(|m| m.output().clone()).collect();
@@ -81,7 +81,7 @@ impl<W: LayoutElement> Layout<W> {
         self.arrangement_undo = before.filter(|before| {
             before.screens.iter().any(|(screen, stack)| {
                 self.monitors()
-                    .any(|m| screen.matches(m.output()) && m.collection_id != *stack)
+                    .any(|m| screen.matches(m.output()) && m.stack_id != *stack)
             })
         });
     }
@@ -96,8 +96,8 @@ impl<W: LayoutElement> Layout<W> {
         let Some(before) = self.arrangement_undo.take() else {
             return false;
         };
-        self.cancel_collection_switch();
-        let in_use = self.active_monitor_ref().and_then(|m| m.collection_id);
+        self.cancel_stack_switch();
+        let in_use = self.active_monitor_ref().and_then(|m| m.stack_id);
         self.apply_arrangement(&before);
         self.focus_screen_of(in_use);
         true
@@ -105,8 +105,7 @@ impl<W: LayoutElement> Layout<W> {
 
     fn apply_arrangement(&mut self, arrangement: &Arrangement) {
         for (screen, stack) in &arrangement.screens {
-            let Some(stack) = stack.filter(|id| self.collections.iter().any(|c| c.id == *id))
-            else {
+            let Some(stack) = stack.filter(|id| self.stacks.iter().any(|c| c.id == *id)) else {
                 continue;
             };
             let Some(name) = self
@@ -116,10 +115,10 @@ impl<W: LayoutElement> Layout<W> {
             else {
                 continue;
             };
-            self.show_collection_on_output(&name, stack);
-            self.collection_returns.remove(&name);
+            self.show_stack_on_output(&name, stack);
+            self.stack_returns.remove(&name);
         }
-        self.clean_up_collections();
+        self.clean_up_stacks();
     }
 
     fn focus_screen_of(&mut self, stack: Option<u64>) {
@@ -131,7 +130,7 @@ impl<W: LayoutElement> Layout<W> {
         {
             if let Some(idx) = monitors
                 .iter()
-                .position(|m| stack.is_some() && m.collection_id == stack)
+                .position(|m| stack.is_some() && m.stack_id == stack)
             {
                 *active_monitor_idx = idx;
             }
@@ -143,13 +142,13 @@ impl<W: LayoutElement> Layout<W> {
     pub(super) fn show_used_stack_instead_of_empty(&mut self, unplugged: u64, was_in_use: bool) {
         let Some((output, current)) = self
             .active_monitor_ref()
-            .and_then(|m| Some((m.output().clone(), m.collection_id?)))
+            .and_then(|m| Some((m.output().clone(), m.stack_id?)))
         else {
             return;
         };
         let has_windows = |layout: &Self, id| {
             layout
-                .collection_workspaces(id)
+                .stack_workspaces(id)
                 .any(|workspace| workspace.has_windows())
         };
         if has_windows(self, current) {
@@ -158,14 +157,12 @@ impl<W: LayoutElement> Layout<W> {
         let in_use = was_in_use.then_some(unplugged);
         let target = in_use
             .into_iter()
-            .chain(self.collection_recent_use.iter().rev().copied())
+            .chain(self.stack_recent_use.iter().rev().copied())
             .chain([unplugged])
-            .chain(self.collections.iter().map(|c| c.id))
-            .find(|id| {
-                !self.monitors().any(|m| m.collection_id == Some(*id)) && has_windows(self, *id)
-            });
+            .chain(self.stacks.iter().map(|c| c.id))
+            .find(|id| !self.monitors().any(|m| m.stack_id == Some(*id)) && has_windows(self, *id));
         if let Some(target) = target {
-            self.focus_collection_on_output(&output, &WorkspaceReference::Id(target));
+            self.focus_stack_on_output(&output, &WorkspaceReference::Id(target));
         }
     }
 
@@ -173,7 +170,7 @@ impl<W: LayoutElement> Layout<W> {
     /// key pressed again trades back.
     pub fn swap_stack_with_monitor(&mut self, next: bool) {
         let ring = self.physical_monitor_ring();
-        if !self.options.layout.collections.enabled || ring.len() < 2 {
+        if !self.options.layout.stacks.enabled || ring.len() < 2 {
             return;
         }
         let MonitorSet::Normal {
@@ -186,39 +183,39 @@ impl<W: LayoutElement> Layout<W> {
         };
         let position = ring.iter().position(|i| i == active_monitor_idx).unwrap();
         let step = if next { 1 } else { ring.len() - 1 };
-        let target = monitors[ring[(position + step) % ring.len()]].collection_id;
+        let target = monitors[ring[(position + step) % ring.len()]].stack_id;
         let output = monitors[*active_monitor_idx].output().clone();
-        self.cancel_collection_switch();
+        self.cancel_stack_switch();
         if let Some(target) = target {
-            self.focus_collection_on_output(&output, &WorkspaceReference::Id(target));
+            self.focus_stack_on_output(&output, &WorkspaceReference::Id(target));
         }
     }
 
     /// Exchange the places of two stacks. Stacks on screens trade screens, a hidden one takes the
     /// place of a shown one, and two hidden ones trade their numbers.
     pub fn trade_stacks(&mut self, first: u64, second: u64) -> bool {
-        let position = |id| self.collections.iter().position(|c| c.id == id);
+        let position = |id| self.stacks.iter().position(|c| c.id == id);
         let (Some(a), Some(b)) = (position(first), position(second)) else {
             return false;
         };
         if a == b || self.interactive_move.is_some() {
             return false;
         }
-        self.cancel_collection_switch();
+        self.cancel_stack_switch();
         let screen_of = |id| {
             self.monitors()
-                .find(|m| m.collection_id == Some(id))
+                .find(|m| m.stack_id == Some(id))
                 .map(|m| m.output().clone())
         };
         let (screen, stack) = match (screen_of(first), screen_of(second)) {
             (_, Some(screen)) => (screen, first),
             (Some(screen), None) => (screen, second),
             (None, None) => {
-                self.collections.swap(a, b);
+                self.stacks.swap(a, b);
                 return true;
             }
         };
-        self.focus_collection_on_output(&screen, &WorkspaceReference::Id(stack));
+        self.focus_stack_on_output(&screen, &WorkspaceReference::Id(stack));
         true
     }
 }

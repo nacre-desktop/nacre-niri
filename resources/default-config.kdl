@@ -72,7 +72,7 @@ input {
 }
 
 gestures {
-    collection-switch {
+    stack-switch {
         // Horizontal swipes with this many fingers move between stacks. Vertical four-finger
         // swipes continue to control the overview. Only 4 and 5 are supported.
         fingers 4
@@ -411,12 +411,12 @@ binds {
     Mod+O repeat=false { toggle-overview; }
     Mod+Tab repeat=false { toggle-overview; }
 
-    // Collections group workspaces into separate stacks (Nacre-Niri extension).
-    Mod+Ctrl+Tab repeat=false { focus-collection-next; }
-    Mod+Ctrl+Shift+Tab repeat=false { focus-collection-previous; }
-    Mod+Ctrl+N repeat=false { create-collection; }
-    Mod+Ctrl+Shift+Page_Down { move-window-to-collection-next; }
-    Mod+Ctrl+Shift+Page_Up   { move-window-to-collection-previous; }
+    // Stacks group workspaces into separate stacks (Nacre-Niri extension).
+    Mod+Ctrl+Tab repeat=false { focus-stack-next; }
+    Mod+Ctrl+Shift+Tab repeat=false { focus-stack-previous; }
+    Mod+Ctrl+N repeat=false { create-stack; }
+    Mod+Ctrl+Shift+Page_Down { move-window-to-stack-next; }
+    Mod+Ctrl+Shift+Page_Up   { move-window-to-stack-previous; }
 
     Mod+Q repeat=false { close-window; }
 

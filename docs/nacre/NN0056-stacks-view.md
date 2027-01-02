@@ -1,6 +1,6 @@
 # NN0056 — a view of all stacks
 
-`toggle-collections-view` opens the overview zoomed out until every hidden collection
+`toggle-stacks-view` opens the overview zoomed out until every hidden stack
 (a "stack" here and in Nacre's menus) fits next to the shown one. `toggle-overview` keeps its own
 zoom and shows only the current stack: other stacks and the scratchpad are drawn in the stacks view
 alone. Used while the overview is open, the action zooms out from there without a jump, and
@@ -30,7 +30,7 @@ Keys in this view, also shown at the bottom of it:
 
 Windows can be dragged between stacks here.
 
-`remove-collection [reference]` deletes a stack, by default the focused one. It never
+`remove-stack [reference]` deletes a stack, by default the focused one. It never
 closes a window: workspaces with content move, in order, behind those of the nearest
 previous stack that no output shows, and that stack takes its place on screen. The action
 does nothing for the last stack, when every other stack is on an output, and during a
@@ -39,6 +39,6 @@ window drag.
 ## Verification
 
 `stacks_view_*`, `rotating_two_stacks_*`, `holding_a_key_*`, `quick_taps_*`, `the_plain_overview_*` and `removing_a_stack_*`
-in `src/layout/tests/collections.rs` cover geometry, order, animation and removal, and the
+in `src/layout/tests/stacks.rs` cover geometry, order, animation and removal, and the
 randomized layout operations include the new actions. `egl_stacks_view_draws_every_stack`
 renders real frames; set `NACRE_STACKS_VIEW_DIR` to keep them as pictures.

@@ -3,7 +3,7 @@
 
 Nacre's fork of the [niri](https://github.com/niri-wm/niri) scrollable-tiling
 Wayland compositor. It is niri 26.04 plus the compositor-side features the Nacre
-desktop needs: workspace collections, a scratchpad and pinned windows, screen-edge
+desktop needs: stacks, a scratchpad and pinned windows, screen-edge
 triggers, native panel motion, an overview that reports hover, and a lock that
 fails closed. Most additions have a config switch; turning one off restores
 upstream behaviour. It is not a desktop shell; the Bead shell is maintained in
@@ -18,14 +18,14 @@ config format.
 
 | Feature | Config | Bindings and IPC |
 | --- | --- | --- |
-| **Workspace collections**: stacks of workspaces with a stable identity independent of their output. Unplug a monitor and its collection waits; plug it back and it returns. | `layout { collections { on; collection "work" {} } }` (on by default) | `focus-collection-next/previous`, `focus-collection`, `create-collection`, `set-collection-name`, `move-window-to-collection[-next/-previous]`; `niri msg collections` |
+| **Stacks**: stacks of workspaces with a stable identity independent of their output. Unplug a monitor and its stack waits; plug it back and it returns. | `layout { stacks { on; stack "work" {} } }` (on by default) | `focus-stack-next/previous`, `focus-stack`, `create-stack`, `set-stack-name`, `move-window-to-stack[-next/-previous]`; `niri msg stacks` |
 | **Scratchpad and pinning** | `nacre { scratchpad; window-pinning; }` | `toggle-scratchpad`, `move-window-to-scratchpad`, `scratchpad-show-window ID`, `toggle-window-pinned` |
 | **Edge triggers**: dwell, pressure or velocity on a screen edge fires an action. Nacre uses them for its side panels. | `edge-triggers { left { action { … }; dwell-time-ms 350; } }` | IPC `NacreEdgeTriggerStream`: events `EdgeApproach`, `EdgeHover`, `EdgeTriggered`, `EdgeLeft` |
 | **Overview hover**: the overview reports which workspace or window the pointer is on, so a shell can select without scrolling. | `nacre { overview-hover; }` | IPC `NacreOverviewHoverStream`; `niri msg window-under-cursor` |
 | **Layer motion and promotion**: layer surfaces (bars, panels) animate open and close in the compositor and can be promoted to a floating window. | protocols `bead-layer-motion-v1`, `bead-layer-promote-v1` | used by Bead shells |
 | **Proportional X11 widths**: tiled X11 windows stop forcing their minimum width. | `nacre { proportional-x11-widths; }` | — |
 | **Window restore and force close** | `nacre { window-restore; force-close; }` | `restore-last-hidden-window`, `restore-current-workspace-hidden-windows`, `force-close-window` |
-| **Monitor workspace actions**: swap or rotate workspace sets between monitors. | `nacre { monitor-workspace-actions; }` | `swap-workspace-with-monitor-next/previous`, `rotate-workspace-sets-next/previous` |
+| **Monitor workspace actions**: swap or rotate workspace sets between monitors. | `nacre { monitor-workspace-actions; }` | `swap-workspace-with-monitor-next/previous`, `rotate-stacks-next/previous` |
 | **Launch workspace affinity**: an app launched with a token opens where it was launched from. | — | IPC `NacrePrepareLaunch` → `NacreLaunchToken` |
 | **Lock readiness and fail-closed lock** | — | `hyprland-lock-notify-v1` lets hypridle delay suspend until every output is locked and drawn; lock acquisition never leaves the session uncovered |
 | **Shake to enlarge the cursor** | `cursor { shake-to-enlarge; }` | — |
@@ -37,9 +37,9 @@ config format.
 turns one off.
 
 Default binds the fork ships on top of upstream: `Mod+Tab` toggle overview,
-`Mod+Ctrl+Tab` / `Mod+Ctrl+Shift+Tab` next and previous collection, `Mod+Ctrl+N`
-new collection, `Mod+Ctrl+Shift+Page_Down` / `Page_Up` move the window between
-collections, `Mod+M` maximize column.
+`Mod+Ctrl+Tab` / `Mod+Ctrl+Shift+Tab` next and previous stack, `Mod+Ctrl+N`
+new stack, `Mod+Ctrl+Shift+Page_Down` / `Page_Up` move the window between
+stacks, `Mod+M` maximize column.
 
 The map of every change is [docs/nacre/differences-from-niri.md](docs/nacre/differences-from-niri.md);
 each feature's contract is under [docs/nacre/](docs/nacre/README.md). Everything
@@ -79,13 +79,13 @@ The binary is still called `niri`; the Arch package installs it as
 Standalone, the session wrapper reads `~/.config/nacre/niri/config.kdl` (or
 Nacre's prepared session when one exists) and, if present, a `nacre-niri.kdl`
 overlay beside it for fork-only actions. Start with a copy of
-`resources/default-config.kdl`; it already contains the collection binds and the
+`resources/default-config.kdl`; it already contains the stack binds and the
 layer rules Nacre's wallpaper and bar use.
 
 ## How the family fits together
 
 ```text
-nacre-niri   compositor (niri fork): windows, workspaces, collections, lock
+nacre-niri   compositor (niri fork): windows, workspaces, stacks, lock
    ├── nacre        the desktop: bar, launcher, panels, settings, daemon, installer
    │     ├── bead   the shell framework the UI is written with (Rust + Luau, MIT)
    │     └── orient the colour engine that turns a wallpaper into a palette (MIT)

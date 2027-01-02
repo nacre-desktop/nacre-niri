@@ -4,7 +4,7 @@ This audit starts at nacre-niri `835ed507` and Nacre `88cb0f2f`, after the
 NN0015 integration. It supersedes the remaining-work dispositions in
 [NN0002](NN0002-nacre-integration.md), rather than rewriting that historical
 audit. NN0016 owns GPU reveal, layer/render changes and slides; those areas are
-outside this sweep. Concurrent NN0018 desk overview/animation work is also
+outside this sweep. Concurrent NN0018 stack overview/animation work is also
 outside this sweep. No package, installation or live configuration is involved.
 
 Decisions: **A** implement a small native feature now; **B** native behavior
@@ -22,13 +22,13 @@ explicitly. A helper is removed only if neither compositor path uses it.
 
 | Workaround / gap and source | State after NN0001–NN0015 | Decision and disposition |
 | --- | --- | --- |
-| Reconstruct workspace stacks and return windows after output reconnect (`compositor/niri_workspace_policy.rs`) | NN0001 collections retain stack identity and original-output restoration, including hidden and monitorless stacks. N0107 already skips legacy reconnect focus restoration with the active capability. | **B** Use native collections; keep the stock reconnect path. Do not infer readiness from the binary suffix. |
-| Fixed workspace count, names, primary selection, primary-dynamic/fixed-all routing (`niri_workspace_policy.rs`) | Native collections do not choose a user's six numeric slots or which output owns them. | **C** These are saved Nacre preferences. Keep naming, profile migration, ownership persistence and bar presentation in Nacre. |
-| Workspace visitor labels, occupied-only presentation, debounce and adoption ledger (`niri_workspace_policy.rs`) | Collection identity is native; labels and fixed-slot merge destinations are Nacre policy. | **C** Keep presentation and preference-driven destinations. **D/M** A generic bulk window transfer/adoption transaction would need a contract for pinned/scratchpad windows, hidden collections, rollback and origin changes; do not call the existing move-workspace action equivalent to visitor adoption. |
+| Reconstruct workspace stacks and return windows after output reconnect (`compositor/niri_workspace_policy.rs`) | NN0001 stacks retain stack identity and original-output restoration, including hidden and monitorless stacks. N0107 already skips legacy reconnect focus restoration with the active capability. | **B** Use native stacks; keep the stock reconnect path. Do not infer readiness from the binary suffix. |
+| Fixed workspace count, names, primary selection, primary-dynamic/fixed-all routing (`niri_workspace_policy.rs`) | Native stacks do not choose a user's six numeric slots or which output owns them. | **C** These are saved Nacre preferences. Keep naming, profile migration, ownership persistence and bar presentation in Nacre. |
+| Workspace visitor labels, occupied-only presentation, debounce and adoption ledger (`niri_workspace_policy.rs`) | Stack identity is native; labels and fixed-slot merge destinations are Nacre policy. | **C** Keep presentation and preference-driven destinations. **D/M** A generic bulk window transfer/adoption transaction would need a contract for pinned/scratchpad windows, hidden stacks, rollback and origin changes; do not call the existing move-workspace action equivalent to visitor adoption. |
 | Bring visitors here (`niri/workspace-visitors.kdl`, `niri_workspace_policy::bring`) | Existing helper adopts the selected visitor in dynamic mode, or merges visitor windows into matching local numbered slots in fixed-all mode. | **C** Destination selection remains policy. **D/M** Native atomic merge/adoption parity is deferred with the contract above; a plain workspace move does not satisfy it. Retain the helper on both paths until then. |
 | Monitor-relative tile sends (`niri/monitor-workspace-actions.kdl`, `niri_workspaces.rs`) | Existing helper resolves configured destination slot and sends an implicit selected window, retaining overview/source focus. | **C** Resolve configured slot names in Nacre. Existing native `MoveWindowToWorkspace` does the actual move. No invented fork-only numbered-workspace convention. |
 | Exchange selected workspaces across monitors (`niri_workspaces::assign`) | Helper uses multiple IPC moves/reorders/focus requests plus recovery and preference persistence. Individual upstream moves are not an atomic exchange. | **A** Native atomic monitor-relative exchange; **C** Nacre keeps fixed-slot admission and preference persistence. Capability-gate any equivalent fast path. |
-| Rotate whole monitor workspace sets (`niri_workspaces::assign`) | NN0001 collections provide native whole-stack identities; helper still reconstructs named-set moves. | **A** Native workspace-set rotation in physical monitor order with physical focus retained. Collection identities remain attached to their physical outputs; moved workspaces explicitly adopt their destination output, preserving the assignment after reconnect. **C** Nacre fixed named-set membership and ownership persistence remain policy; use the native fast path only for an equivalent complete configured set with empty boundary rows. |
+| Rotate whole monitor workspace sets (`niri_workspaces::assign`) | NN0001 stacks provide native whole-stack identities; helper still reconstructs named-set moves. | **A** Native workspace-set rotation in physical monitor order with physical focus retained. Stack identities remain attached to their physical outputs; moved workspaces explicitly adopt their destination output, preserving the assignment after reconnect. **C** Nacre fixed named-set membership and ownership persistence remain policy; use the native fast path only for an equivalent complete configured set with empty boundary rows. |
 | Group toggle/cycle bindings (`compositor_config/niri.rs`, generated `niri/bindings.kdl`) | Both stock and fork already support tabbed columns and wrapping focus within a column; generated binds unnecessarily spawn a shell and `niri msg`. | **B** Emit direct `toggle-column-tabbed-display`, `focus-window-up-or-bottom`, `focus-window-down-or-top` on both paths. No new group model or capability is needed. |
 | Close/fullscreen/maximize/float keybindings | Existing stock native actions already implement the corresponding generic operation. Backend helper API is still used by UI callers. | **B** Use direct KDL where the neutral action contract is exactly equivalent; retain backend methods for non-binding callers and policy-dependent operations. |
 | Alt-tab `cycle_window` (`niri_actions.rs`) | Nacre cycles all windows in the active workspace by stable window ID; wrapping column focus is a different operation. | **C** This selection order is product policy. Keep it; do not replace it with group-cycle. |
@@ -46,8 +46,8 @@ explicitly. A helper is removed only if neither compositor path uses it.
 | One-shot `power-baseline.sh`, `software_hardware.rs`, diagnostics | Queries run on explicit diagnostic or hardware-information requests. | **C** On-demand snapshots are normal IPC usage. They are not a polling workaround. |
 | Reconnect backoff, readiness waits and opening-width deadline | Sleeps/timers wait after disconnect or bound one operation; width `poll(2)` waits on Niri/X11/shutdown file descriptors. | **C** Keep bounded lifecycle/error handling. Replacing these with new compositor events would not remove polling because they are already event waits. |
 | `niri_hover_probe.rs`, `niri_preview.rs`, acceptance monitor and verify tools | Proof, private preview and session acceptance/recovery tooling; test probes use bounded waits. | **C** These test Nacre integration, not end-user compositor behavior. Keep them and their fixtures. |
-| Panel/Pearl redock artifacts and UI restoration | NN0001 output restoration concerns workspace collections, not panel UI state. | **C** Keep Nacre restoration and motion tests. NN0016 owns current visual reveal work. |
-| Native detach, layer motion, overview geometry and desk previews | Reviewed NN0006/7/9/12–15 documents describe native support and integrated fixes. | **B** Keep using native protocols. **C** Client rendering, shell presentation and acceptance tooling remain outside the compositor. GPU reveal/visual acceptance stays with NN0016; this sweep does not claim that work complete. |
+| Panel/Pearl redock artifacts and UI restoration | NN0001 output restoration concerns stacks, not panel UI state. | **C** Keep Nacre restoration and motion tests. NN0016 owns current visual reveal work. |
+| Native detach, layer motion, overview geometry and stack previews | Reviewed NN0006/7/9/12–15 documents describe native support and integrated fixes. | **B** Keep using native protocols. **C** Client rendering, shell presentation and acceptance tooling remain outside the compositor. GPU reveal/visual acceptance stays with NN0016; this sweep does not claim that work complete. |
 | Generated include graph, startup, host output/keyboard settings, palettes, app rules and custom include | NN0002 moved portable defaults to the fork, but explicit configs do not implicitly inherit bundled defaults. | **C** Nacre owns session assembly, theme and app policy. Keep shared fragments; put every fork-only addition in `config/nacre-niri.kdl`, including native pin and edge config. User overrides retain their established order. |
 | Night light, display transactions and workspace preference migration (`niri_night_light.rs`, `niri_desktop.rs`, `niri_config.rs`) | Normal compositor/backend integration plus Nacre-owned settings and wlsunset lifecycle. | **C** Keep these adapters; no evidence that an IPC event can replace the external color-controller or settings writer contract. |
 | Cursor coordinates, shaped background blur, native panel drag, monitor mirroring, richer binding inspection | Capability gaps remain; no fake runtime implementation is removed by the shipped units. | **D/M–L each** Needs protocol/input/security/render design and compositor/client tests. Panel drag/non-consuming input require client-isolation semantics; defer rather than translate backend-specific hooks. |
@@ -71,7 +71,7 @@ the approximate scratchpad-toggle mapping. NN0017 corrects that distinction.
 | 1 | `SUPER + J`, keybinding.lua | **D/M–L** Split toggle has no exact scrolling-layout equivalent. |
 | 1 | `SUPER + mouse:273`, keybinding.lua | **C** Keep native move/resize gestures; Nacre pointer-hook policy is not a generic replacement. |
 | 1 | `SUPER + S`, keybinding.lua | **C/D/M** Neutral source requests a named Hyprland special workspace, not NN0008's per-window stash. Keep unsupported until that separate UX is specified. |
-| 1 | `SUPER + CTRL + S`, keybinding.lua | **D/M** Named special workspace semantics are not collections or the per-window scratchpad. |
+| 1 | `SUPER + CTRL + S`, keybinding.lua | **D/M** Named special workspace semantics are not stacks or the per-window scratchpad. |
 | 2 | `SUPER + R`, keybinding.lua (two contexts) | **D/M** Modal keymap/submap stack, entry/exit and input-isolation semantics. Do not confuse with the existing preset-width key. |
 | 4 | `left`, `right`, `up`, `down`, keybinding.lua | **D/M** Resize actions exist, but these bindings belong to the unsupported modal resize map. Global arrow interception would change client input. |
 | 2 | `escape`, `return`, keybinding.lua | **D/M** Exiting the unsupported resize keymap needs the same modal-input contract. |
@@ -91,7 +91,7 @@ the approximate scratchpad-toggle mapping. NN0017 corrects that distinction.
 New actions are `restore-last-hidden-window`,
 `restore-current-workspace-hidden-windows`, `force-close-window` (optional IPC
 window ID), `swap-workspace-with-monitor-next` / `previous`, and
-`rotate-workspace-sets-next` / `previous`. The independent flags default on;
+`rotate-stacks-next` / `previous`. The independent flags default on;
 explicit opt-out is:
 
 ```kdl
@@ -103,7 +103,7 @@ nacre {
 ```
 
 `NacreCapabilities.window_restore` additionally requires `scratchpad`;
-`monitor_workspace_actions` additionally requires collections. Missing new IPC
+`monitor_workspace_actions` additionally requires stacks. Missing new IPC
 fields deserialize false for old versions. Existing `ConfigLoaded` invalidates
 active capabilities. Group actions are upstream actions, so need no new flag.
 

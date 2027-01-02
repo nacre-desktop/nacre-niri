@@ -379,9 +379,9 @@ fn output_migration_and_monitorless_retirement_do_not_leave_input_or_ownership()
 }
 
 #[test]
-fn hidden_collection_and_unmap_remove_both_visual_and_input_ownership() {
+fn hidden_stack_and_unmap_remove_both_visual_and_input_ownership() {
     let mut config = Config::default();
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     let mut f = Fixture::with_config(config);
     f.add_output(1, (600, 400));
     let (id, surface, root, proxy) = panel(&mut f);
@@ -389,10 +389,8 @@ fn hidden_collection_and_unmap_remove_both_visual_and_input_ownership() {
     commit(&mut f, id, &surface);
     let output = f.niri_output(1);
     assert_eq!(f.niri().promoted_layers_for_output(&output).len(), 1);
-    let collection = f.niri().layout.create_collection(None);
-    f.niri()
-        .layout
-        .focus_collection(&WorkspaceReference::Id(collection));
+    let stack = f.niri().layout.create_stack(None);
+    f.niri().layout.focus_stack(&WorkspaceReference::Id(stack));
     f.niri_complete_animations();
     assert!(f.niri().promoted_layers_for_output(&output).is_empty());
     assert!(f
@@ -406,9 +404,9 @@ fn hidden_collection_and_unmap_remove_both_visual_and_input_ownership() {
 }
 
 #[test]
-fn hidden_incoming_collection_promotion_tracks_swipe_and_cannot_receive_hit_testing() {
+fn hidden_incoming_stack_promotion_tracks_swipe_and_cannot_receive_hit_testing() {
     let mut config = Config::parse_mem("output \"headless-1\" { scale 1.5; }").unwrap();
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     let mut f = Fixture::with_config(config);
     f.add_output(1, (600, 450));
     let (id, surface, root, proxy) = panel(&mut f);
@@ -417,17 +415,17 @@ fn hidden_incoming_collection_promotion_tracks_swipe_and_cannot_receive_hit_test
     let output = f.niri_output(1);
     let original_workspace = f.niri().layer_promote_manager_state.promoted[&root].workspace;
 
-    f.niri().layout.create_collection(Some("incoming".into()));
-    assert!(f.niri().layout.collection_switch_gesture_begin(&output));
+    f.niri().layout.create_stack(Some("incoming".into()));
+    assert!(f.niri().layout.stack_switch_gesture_begin(&output));
     f.niri()
         .layout
-        .collection_switch_gesture_update(180., Duration::from_millis(10));
+        .stack_switch_gesture_update(180., Duration::from_millis(10));
 
     let (incoming, incoming_x) = f
         .niri()
         .layout
-        .collection_switch_render_workspace(&output)
-        .expect("hidden desk is rendered during the swipe");
+        .stack_switch_render_workspace(&output)
+        .expect("hidden stack is rendered during the swipe");
     assert_eq!(incoming.id().get(), original_workspace);
     assert!(f
         .niri()
@@ -450,7 +448,7 @@ fn hidden_incoming_collection_promotion_tracks_swipe_and_cannot_receive_hit_test
     assert_eq!(
         f.niri()
             .layout
-            .collection_switch_workspace_x_offset(&output, original_workspace),
+            .stack_switch_workspace_x_offset(&output, original_workspace),
         Some(incoming_x)
     );
     assert!(f
@@ -498,11 +496,11 @@ fn promoted_on_demand_focus_returns_after_exit_dialog_closes() {
 }
 
 #[test]
-fn collection_swipe_raster_clips_fitted_promotions_and_repaints_old_pixels() {
+fn stack_swipe_raster_clips_fitted_promotions_and_repaints_old_pixels() {
     let mut config = Config::parse_mem("output \"headless-1\" { scale 1.5; }").unwrap();
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     let mut f = Fixture::with_config(config);
-    // The incoming desk is resident on a different, 1x output while the swipe output is 1.5x.
+    // The incoming stack is resident on a different, 1x output while the swipe output is 1.5x.
     f.add_output(2, (900, 600));
     let (incoming_client, incoming_surface, incoming_root, incoming_proxy) = panel_on_output(
         &mut f,
@@ -515,6 +513,10 @@ fn collection_swipe_raster_clips_fitted_promotions_and_repaints_old_pixels() {
         f.niri().layer_promote_manager_state.promoted[&incoming_root].workspace;
 
     f.add_output(1, (600, 450));
+    // Only hidden stacks can be swiped to.
+    let other_output = f.niri_output(2);
+    f.niri().layout.focus_output(&other_output);
+    f.niri().layout.create_stack(None);
     let output = f.niri_output(1);
     f.niri().layout.focus_output(&output);
     let (source_client, source_surface, source_root, source_proxy) = panel_on_output(
@@ -579,14 +581,14 @@ fn collection_swipe_raster_clips_fitted_promotions_and_repaints_old_pixels() {
             .unwrap();
     }
 
-    assert!(f.niri().layout.collection_switch_gesture_begin(&output));
+    assert!(f.niri().layout.stack_switch_gesture_begin(&output));
     f.niri()
         .layout
-        .collection_switch_gesture_update(-150., Duration::from_millis(10));
+        .stack_switch_gesture_update(-150., Duration::from_millis(10));
     assert_eq!(
         f.niri()
             .layout
-            .collection_switch_render_workspace(&output)
+            .stack_switch_render_workspace(&output)
             .unwrap()
             .0
             .id()
@@ -686,7 +688,7 @@ fn collection_swipe_raster_clips_fitted_promotions_and_repaints_old_pixels() {
             let base_pixels = raster_pixels(renderer, &output, &mut side, &base);
 
             // At 180 logical px only the outgoing red panel should remain; at 220 only
-            // the incoming blue panel should remain. Their desk boundary is x=200.
+            // the incoming blue panel should remain. Their stack boundary is x=200.
             assert_eq!(
                 pixel_at(&incremental, 600, 270, 45),
                 pixel_at(&source_pixels, 600, 270, 45)

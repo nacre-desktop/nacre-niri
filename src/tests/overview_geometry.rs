@@ -28,12 +28,12 @@ fn fixture_with_zoom(zoom: f64) -> Fixture {
     fixture_config(true, true, Some(zoom))
 }
 
-fn fixture_config(collections: bool, off: bool, zoom: Option<f64>) -> Fixture {
+fn fixture_config(stacks: bool, off: bool, zoom: Option<f64>) -> Fixture {
     let mut config = Config::parse_mem(
         "output \"headless-1\" { scale 1.5; }\noutput \"headless-2\" { scale 1.0; }",
     )
     .unwrap();
-    config.layout.collections.enabled = collections;
+    config.layout.stacks.enabled = stacks;
     config.overview.workspace_shadow.off = off;
     if let Some(zoom) = zoom {
         config.overview.zoom = zoom;
@@ -140,8 +140,8 @@ fn cached_preview_bounds(
     elements
         .iter()
         .filter_map(|element| match element {
-            OutputRenderElements::CollectionOverview(
-                crate::layout::CollectionOverviewRenderElement::CachedPreview(preview),
+            OutputRenderElements::StackOverview(
+                crate::layout::StackOverviewRenderElement::CachedPreview(preview),
             ) => Some(preview.geometry(Scale::from(scale))),
             _ => None,
         })
@@ -251,8 +251,8 @@ fn overview_content_ids(
         .iter()
         .filter_map(|element| match element {
             OutputRenderElements::Monitor(_) => Some(element.id().clone()),
-            OutputRenderElements::CollectionOverview(
-                crate::layout::CollectionOverviewRenderElement::Workspace(_),
+            OutputRenderElements::StackOverview(
+                crate::layout::StackOverviewRenderElement::Workspace(_),
             ) => Some(element.id().clone()),
             _ => None,
         })
@@ -284,25 +284,25 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
     create_window(&mut fixture, client, 1200, 800);
     create_window(&mut fixture, client, 1200, 800);
 
-    // Add a detached collection so both outputs render side-column previews while their
-    // own shown collections continue through the normal monitor render path.
+    // Add a detached stack so both outputs render side-column previews while their
+    // own shown stacks continue through the normal monitor render path.
     let output1 = fixture.niri_output(1);
     fixture.niri().layout.focus_output(&output1);
-    let output1_collection = fixture
+    let output1_stack = fixture
         .niri()
         .layout
-        .collections()
+        .stacks()
         .into_iter()
-        .find(|collection| collection.output.as_deref() == Some("headless-1"))
+        .find(|stack| stack.output.as_deref() == Some("headless-1"))
         .unwrap()
         .id;
-    let hidden_collection = fixture.niri().layout.create_collection(None);
+    let hidden_stack = fixture.niri().layout.create_stack(None);
     let hidden_surface = create_window(&mut fixture, client, 700, 500);
-    assert_ne!(hidden_collection, output1_collection);
+    assert_ne!(hidden_stack, output1_stack);
     fixture
         .niri()
         .layout
-        .focus_collection(&niri_config::WorkspaceReference::Id(output1_collection));
+        .focus_stack(&niri_config::WorkspaceReference::Id(output1_stack));
     fixture.niri().layout.focus_output(&output1);
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
@@ -348,16 +348,16 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
                     .iter()
                     .filter(|element| matches!(
                         element,
-                        OutputRenderElements::CollectionOverview(
-                            crate::layout::CollectionOverviewRenderElement::Label(_)
+                        OutputRenderElements::StackOverview(
+                            crate::layout::StackOverviewRenderElement::Label(_)
                         )
                     ))
                     .count(),
-                if millis == 0 { 2 } else { 3 },
-                "each output has the key hint, its own shown collection and one hidden side column"
+                if millis == 0 { 8 } else { 9 },
+                "each output has seven buttons, its own shown stack and one hidden side column"
             );
             let signature = element_signature(&elements);
-            let cached = fixture.niri().layout.collection_overview_cache_counts();
+            let cached = fixture.niri().layout.stack_overview_cache_counts();
             let tracker_idx = usize::from(output_idx - 1);
             damage_trackers[tracker_idx]
                 .damage_output(1, &elements)
@@ -374,14 +374,14 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
                 foreign_shown_ids
                     .iter()
                     .all(|id| !current_content_ids.contains(id)),
-                "output {output_idx} includes window elements from the other connected output's shown collection"
+                "output {output_idx} includes window elements from the other connected output's shown stack"
             );
             assert_eq!(
                 cached,
                 fixture
                     .niri()
                     .layout
-                    .collection_overview_cache_counts(),
+                    .stack_overview_cache_counts(),
                 "steady overview frame prepared or built a hidden preview again on output {output_idx}"
             );
             let (steady_damage, _) = damage_trackers[tracker_idx]
@@ -397,22 +397,22 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
             let mut native_frames = Vec::new();
             let mut native_windows = Vec::new();
             for element in &elements {
-                if let OutputRenderElements::CollectionOverview(preview) = element {
+                if let OutputRenderElements::StackOverview(preview) = element {
                     match preview {
-                        crate::layout::CollectionOverviewRenderElement::Background(background) => {
+                        crate::layout::StackOverviewRenderElement::Background(background) => {
                             frames.push(background.geometry(Scale::from(scale)));
                         }
-                        crate::layout::CollectionOverviewRenderElement::Workspace(window) => {
+                        crate::layout::StackOverviewRenderElement::Workspace(window) => {
                             contents.push(window.geometry(Scale::from(scale)));
                         }
-                        crate::layout::CollectionOverviewRenderElement::CachedPreview(preview) => {
+                        crate::layout::StackOverviewRenderElement::CachedPreview(preview) => {
                             let geometry = preview.geometry(Scale::from(scale));
                             frames.push(geometry);
                             contents.push(geometry);
                         }
-                        crate::layout::CollectionOverviewRenderElement::Label(_)
-                        | crate::layout::CollectionOverviewRenderElement::Shadow(_)
-                        | crate::layout::CollectionOverviewRenderElement::InsertHint(_) => {}
+                        crate::layout::StackOverviewRenderElement::Label(_)
+                        | crate::layout::StackOverviewRenderElement::Shadow(_)
+                        | crate::layout::StackOverviewRenderElement::InsertHint(_) => {}
                     }
                 } else {
                     match element {
@@ -464,7 +464,7 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
         }
     }
 
-    // Commit fresh content to the hidden collection while its preview is cached. The
+    // Commit fresh content to the hidden stack while its preview is cached. The
     // hidden workspace should be prepared and its GLES snapshot rebuilt once per output.
     let mut old_preview_bounds = [Vec::new(), Vec::new()];
     for output_idx in [1, 2] {
@@ -473,7 +473,7 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
         old_preview_bounds[idx] = cached_preview_bounds(&elements, scale);
         damage_trackers[idx].damage_output(1, &elements).unwrap();
     }
-    let before_commit = fixture.niri().layout.collection_overview_cache_counts();
+    let before_commit = fixture.niri().layout.stack_overview_cache_counts();
     let hidden_window = fixture.client(client).window(&hidden_surface);
     let buffer =
         hidden_window
@@ -496,29 +496,29 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
             &old_preview_bounds[idx],
         );
     }
-    let after_commit = fixture.niri().layout.collection_overview_cache_counts();
+    let after_commit = fixture.niri().layout.stack_overview_cache_counts();
     assert!(after_commit.0 > before_commit.0);
     assert!(after_commit.1 > before_commit.1);
     let _ = output_elements(&mut fixture, 1);
     let _ = output_elements(&mut fixture, 2);
     assert_eq!(
         after_commit,
-        fixture.niri().layout.collection_overview_cache_counts(),
+        fixture.niri().layout.stack_overview_cache_counts(),
         "hidden preview was prepared or rebuilt again without a source change"
     );
 
-    // Moving the cached collection onto output 1 changes the side-column contents on
+    // Moving the cached stack onto output 1 changes the side-column contents on
     // both outputs. Damage must cover both the old and new preview bounds.
     fixture
         .niri()
         .layout
-        .focus_collection(&niri_config::WorkspaceReference::Id(hidden_collection));
+        .focus_stack(&niri_config::WorkspaceReference::Id(hidden_stack));
     for output_idx in [1, 2] {
         let idx = usize::from(output_idx - 1);
         let (elements, scale) = output_elements(&mut fixture, output_idx);
         let new_bounds = cached_preview_bounds(&elements, scale);
         let (damage, _) = damage_trackers[idx].damage_output(1, &elements).unwrap();
-        let damage = damage.expect("collection move should damage the output");
+        let damage = damage.expect("stack move should damage the output");
         assert!(damage_covers_preview(&damage, &old_preview_bounds[idx]));
         assert!(!new_bounds.is_empty());
         assert!(damage_covers_preview(&damage, &new_bounds));
@@ -526,7 +526,7 @@ fn egl_overview_emits_consistent_workspace_and_window_geometry_on_both_outputs()
 }
 
 #[test]
-fn egl_collection_swipe_clips_each_full_desk_on_fractional_and_other_output_scales() {
+fn egl_stack_swipe_clips_each_full_stack_on_fractional_and_other_output_scales() {
     let mut fixture = fixture();
     let client = fixture.add_client();
     let output1 = fixture.niri_output(1);
@@ -545,14 +545,23 @@ fn egl_collection_swipe_clips_each_full_desk_on_fractional_and_other_output_scal
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
 
-    assert!(fixture
-        .niri()
-        .layout
-        .collection_switch_gesture_begin(&output1));
+    // Only hidden stacks can be swiped to, so give output 2 an empty one in front.
+    let id = |fixture: &mut Fixture, idx: u8| {
+        let name = format!("headless-{idx}");
+        let stacks = fixture.niri().layout.stacks();
+        let shown = stacks.iter().find(|s| s.output.as_ref() == Some(&name));
+        niri_config::WorkspaceReference::Id(shown.unwrap().id)
+    };
+    let larger = id(&mut fixture, 2);
+    fixture.niri().layout.create_stack(None);
+    fixture.niri_complete_animations();
+    set_time(fixture.niri(), Duration::ZERO);
+
+    assert!(fixture.niri().layout.stack_switch_gesture_begin(&output1));
     fixture
         .niri()
         .layout
-        .collection_switch_gesture_update(-150., Duration::from_millis(10));
+        .stack_switch_gesture_update(-150., Duration::from_millis(10));
 
     let (elements, scale) = output_elements(&mut fixture, 1);
     assert_eq!(scale, 1.5);
@@ -589,19 +598,19 @@ fn egl_collection_swipe_clips_each_full_desk_on_fractional_and_other_output_scal
     };
     assert!(
         has_window_pixels(0, 1440, 0, size.h),
-        "outgoing desk windows were hidden by its background"
+        "outgoing stack windows were hidden by its background"
     );
     assert!(
         has_window_pixels(1440, 2880, 0, size.h),
-        "incoming desk window was hidden by its background"
+        "incoming stack window was hidden by its background"
     );
     assert!(
         has_window_pixels(1440, 2880, 1550, 1700),
         "bottom part of a window on the larger incoming source was clipped before scaling"
     );
 
-    // At half progress the two full-size desks meet at the midpoint of the 2880-pixel output.
-    // Each cropped monitor element must stay entirely on its own side, even though each desk has
+    // At half progress the two full-size stacks meet at the midpoint of the 2880-pixel output.
+    // Each cropped monitor element must stay entirely on its own side, even though each stack has
     // three horizontally overflowing columns and the incoming source uses output 2's geometry.
     let midpoint = 1440;
     for element in &elements {
@@ -616,23 +625,24 @@ fn egl_collection_swipe_clips_each_full_desk_on_fractional_and_other_output_scal
         );
         assert!(
             right <= midpoint || geometry.loc.x >= midpoint,
-            "monitor element crossed the desk boundary: {geometry:?}"
+            "monitor element crossed the stack boundary: {geometry:?}"
         );
     }
 
     // Reverse the direction. Output 1's smaller workspace now enters output 2, which uses a
-    // larger logical viewport at scale 1.0; the final output crop must still keep both desks apart.
-    fixture.niri().layout.collection_switch_gesture_end(true);
+    // larger logical viewport at scale 1.0; the final output crop must still keep both stacks apart.
+    fixture.niri().layout.stack_switch_gesture_end(true);
+    fixture.niri().layout.focus_output(&output2);
+    fixture.niri().layout.focus_stack(&larger);
+    fixture.niri().layout.focus_output(&output1);
+    fixture.niri().layout.create_stack(None);
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
-    assert!(fixture
-        .niri()
-        .layout
-        .collection_switch_gesture_begin(&output2));
+    assert!(fixture.niri().layout.stack_switch_gesture_begin(&output2));
     fixture
         .niri()
         .layout
-        .collection_switch_gesture_update(-150., Duration::from_millis(10));
+        .stack_switch_gesture_update(-150., Duration::from_millis(10));
     let (reverse_elements, reverse_scale) = output_elements(&mut fixture, 2);
     assert_eq!(reverse_scale, 1.0);
     assert_unique_ids(&reverse_elements);
@@ -688,17 +698,17 @@ fn egl_overview_shadow_bounds_contain_hidden_workspace_preview_on_both_scales() 
     let shown = fixture
         .niri()
         .layout
-        .collections()
+        .stacks()
         .into_iter()
-        .find(|collection| collection.output.as_deref() == Some("headless-1"))
+        .find(|stack| stack.output.as_deref() == Some("headless-1"))
         .unwrap()
         .id;
-    let hidden_collection = fixture.niri().layout.create_collection(None);
+    let hidden_stack = fixture.niri().layout.create_stack(None);
     create_window(&mut fixture, client, 700, 500);
     fixture
         .niri()
         .layout
-        .focus_collection(&niri_config::WorkspaceReference::Id(shown));
+        .focus_stack(&niri_config::WorkspaceReference::Id(shown));
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
     fixture.niri().layout.toggle_stacks_view();
@@ -711,12 +721,12 @@ fn egl_overview_shadow_bounds_contain_hidden_workspace_preview_on_both_scales() 
             let mut previews = Vec::new();
             let mut shadows = Vec::new();
             for element in &elements {
-                if let OutputRenderElements::CollectionOverview(preview) = element {
+                if let OutputRenderElements::StackOverview(preview) = element {
                     match preview {
-                        crate::layout::CollectionOverviewRenderElement::CachedPreview(frame) => {
+                        crate::layout::StackOverviewRenderElement::CachedPreview(frame) => {
                             previews.push(frame.geometry(Scale::from(scale)));
                         }
-                        crate::layout::CollectionOverviewRenderElement::Shadow(shadow) => {
+                        crate::layout::StackOverviewRenderElement::Shadow(shadow) => {
                             shadows
                                 .push((shadow.id().clone(), shadow.geometry(Scale::from(scale))));
                         }
@@ -734,7 +744,7 @@ fn egl_overview_shadow_bounds_contain_hidden_workspace_preview_on_both_scales() 
                     .backend
                     .with_primary_renderer(|renderer| {
                         niri.layout
-                            .collection_workspaces(hidden_collection)
+                            .stack_workspaces(hidden_stack)
                             .map(|workspace| {
                                 let mut ids = Vec::new();
                                 workspace.render_shadow(renderer, &mut |element| {
@@ -773,18 +783,14 @@ fn egl_many_hidden_previews_remain_cached_across_outputs_and_capture_targets() {
     let client = fixture.add_client();
     let output1 = fixture.niri_output(1);
     fixture.niri().layout.focus_output(&output1);
-    let shown = fixture
-        .niri()
-        .layout
-        .collection_for_output(&output1)
-        .unwrap();
+    let shown = fixture.niri().layout.stack_for_output(&output1).unwrap();
     for _ in 0..6 {
-        fixture.niri().layout.create_collection(None);
+        fixture.niri().layout.create_stack(None);
         create_window(&mut fixture, client, 700, 500);
         fixture
             .niri()
             .layout
-            .focus_collection(&niri_config::WorkspaceReference::Id(shown));
+            .focus_stack(&niri_config::WorkspaceReference::Id(shown));
     }
     fixture.niri_complete_animations();
     fixture.niri().layout.toggle_stacks_view();
@@ -799,7 +805,7 @@ fn egl_many_hidden_previews_remain_cached_across_outputs_and_capture_targets() {
             let _ = output_elements_for_target(&mut fixture, output, target);
         }
     }
-    let warmed = fixture.niri().layout.collection_overview_cache_counts();
+    let warmed = fixture.niri().layout.stack_overview_cache_counts();
     // Six hidden stacks each retain a populated and trailing empty workspace: 72
     // visible snapshots across the two outputs and three capture targets.
     assert!(
@@ -811,14 +817,11 @@ fn egl_many_hidden_previews_remain_cached_across_outputs_and_capture_targets() {
             let _ = output_elements_for_target(&mut fixture, output, target);
         }
     }
-    assert_eq!(
-        warmed,
-        fixture.niri().layout.collection_overview_cache_counts()
-    );
+    assert_eq!(warmed, fixture.niri().layout.stack_overview_cache_counts());
 }
 
 #[test]
-fn egl_collection_columns_preserve_stock_stack_geometry_at_both_output_scales() {
+fn egl_stack_columns_preserve_stock_stack_geometry_at_both_output_scales() {
     let mut stock = geometry_fixture(false, false);
     let mut no_side = geometry_fixture(true, false);
     let mut with_side = geometry_fixture(true, true);
@@ -882,8 +885,8 @@ fn egl_collection_columns_preserve_stock_stack_geometry_at_both_output_scales() 
     }
 }
 
-fn geometry_fixture(collections: bool, with_side_columns: bool) -> Fixture {
-    let mut fixture = if collections {
+fn geometry_fixture(stacks: bool, with_side_columns: bool) -> Fixture {
+    let mut fixture = if stacks {
         fixture_config(
             true,
             true,
@@ -895,7 +898,7 @@ fn geometry_fixture(collections: bool, with_side_columns: bool) -> Fixture {
     let client = fixture.add_client();
     let output1 = fixture.niri_output(1);
     fixture.niri().layout.focus_output(&output1);
-    let shown1 = fixture.niri().layout.collection_for_output(&output1);
+    let shown1 = fixture.niri().layout.stack_for_output(&output1);
     create_window(&mut fixture, client, 800, 600);
     fixture.niri().layout.switch_workspace_down();
     create_window(&mut fixture, client, 800, 600);
@@ -905,12 +908,12 @@ fn geometry_fixture(collections: bool, with_side_columns: bool) -> Fixture {
     if with_side_columns {
         let shown1 = shown1.unwrap();
         fixture.niri().layout.focus_output(&output1);
-        fixture.niri().layout.create_collection(None);
+        fixture.niri().layout.create_stack(None);
         create_window(&mut fixture, client, 700, 500);
         fixture
             .niri()
             .layout
-            .focus_collection(&niri_config::WorkspaceReference::Id(shown1));
+            .focus_stack(&niri_config::WorkspaceReference::Id(shown1));
         fixture.niri().layout.focus_output(&output1);
     }
     fixture.niri_complete_animations();
@@ -932,20 +935,20 @@ fn egl_switching_stacks_in_the_overview_keeps_both_zoomed_out() {
     let output1 = fixture.niri_output(1);
     fixture.niri().layout.focus_output(&output1);
     create_window(&mut fixture, client, 1200, 1100);
-    fixture.niri().layout.create_collection(None);
+    fixture.niri().layout.create_stack(None);
     create_window(&mut fixture, client, 1200, 1100);
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
     fixture.niri().layout.open_overview();
     set_time(fixture.niri(), Duration::from_millis(2_000));
     fixture.niri().advance_animations();
-    fixture.niri().layout.focus_collection_next();
+    fixture.niri().layout.focus_stack_next();
     set_time(fixture.niri(), Duration::from_millis(2_060));
     fixture.niri().advance_animations();
     assert!(fixture
         .niri()
         .layout
-        .collection_switch_render_workspace(&output1)
+        .stack_switch_render_workspace(&output1)
         .is_some());
 
     let (elements, scale) = output_elements(&mut fixture, 1);
@@ -961,7 +964,7 @@ fn egl_switching_stacks_in_the_overview_keeps_both_zoomed_out() {
 #[test]
 fn egl_stacks_view_draws_every_stack() {
     let mut config = Config::parse_mem("output \"headless-1\" { scale 1.0; }").unwrap();
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     config.hotkey_overlay.skip_at_startup = true;
     let mut fixture = Fixture::with_config(config);
     fixture
@@ -983,17 +986,17 @@ fn egl_stacks_view_draws_every_stack() {
     for (index, color) in colors.iter().enumerate() {
         if index > 0 {
             let name = ["", "Work", "Nacre", "School", "Music"][index];
-            fixture.niri().layout.create_collection(Some(name.into()));
+            fixture.niri().layout.create_stack(Some(name.into()));
         }
         for width in [900, 700].into_iter().take(1 + index % 2) {
             colored_window(&mut fixture, client, width, *color);
         }
     }
-    let first = fixture.niri().layout.collections()[0].id;
+    let first = fixture.niri().layout.stacks()[0].id;
     fixture
         .niri()
         .layout
-        .focus_collection(&niri_config::WorkspaceReference::Id(first));
+        .focus_stack(&niri_config::WorkspaceReference::Id(first));
     // Give the first stack a second workspace, shown, so that a name also has to clear a row above.
     fixture.niri().layout.switch_workspace_down();
     colored_window(&mut fixture, client, 800, colors[0]);
@@ -1003,7 +1006,7 @@ fn egl_stacks_view_draws_every_stack() {
     let mut millis = 0;
     for (name, rotate, step) in [("rest", false, 5_000), ("rotating", true, 120)] {
         if rotate {
-            fixture.niri().layout.focus_collection_next();
+            fixture.niri().layout.focus_stack_next();
         }
         millis += step;
         set_time(fixture.niri(), Duration::from_millis(millis));

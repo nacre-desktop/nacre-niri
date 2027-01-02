@@ -208,7 +208,7 @@ fn drift_along_the_edge_outer_edges_and_disabled_edges_pass_through() {
 fn output_neighbours_reach_nacre_streams_on_hotplug_only() {
     let mut fixture = Fixture::new();
     let server = crate::ipc::server::IpcServer::start(&fixture.niri().event_loop, None).unwrap();
-    let nacre = server.subscribe_collection_events();
+    let nacre = server.subscribe_stack_events();
     let standard = server.subscribe_standard_events();
     fixture.niri().ipc_server = Some(server);
 

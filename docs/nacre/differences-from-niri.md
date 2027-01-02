@@ -14,8 +14,8 @@ New or extended nodes in `config.kdl`:
 
 | Node | Default | Note |
 | --- | --- | --- |
-| `layout { collections { on; collection "name" {} } }` | on | [NN0001](NN0001-collections.md). `collections { on false; }` restores upstream, including appending unplugged workspaces onto the primary output. |
-| `gestures { collection-switch { fingers 4 } }` | on, 4 fingers | swipe between collections |
+| `layout { stacks { on; stack "name" {} } }` | on | [NN0001](NN0001-stacks.md). `stacks { on false; }` restores upstream, including appending unplugged workspaces onto the primary output. |
+| `gestures { stack-switch { fingers 4 } }` | on, 4 fingers | swipe between stacks |
 | `edge-triggers { left|right|top|bottom { action { … }; dwell-time-ms N; pressure N; velocity N; off } }` | none | [NN0010](NN0010-native-widths-edges.md), [NN0019](NN0019-edge-hover-cues.md). Per-output override inside `output "…" { edge-triggers { … } }`. |
 | `edge-triggers { inner-edge-push { off; hold-time-ms 180; cross-velocity 1500; cross-distance 64; left|right|top|bottom true } }` | on | [NN0041](NN0041-inner-edge-push.md): an edge shared with another output holds the pointer while its trigger runs; a fling or a sustained push crosses. |
 | `nacre { overview-hover; scratchpad; window-pinning; proportional-x11-widths; edge-triggers; window-restore; force-close; monitor-workspace-actions; }` | all on | `nacre { name false; }` disables one (`niri-config/src/misc.rs`). |
@@ -38,35 +38,35 @@ Added actions you can put in `binds { }`:
 
 | Action | Group |
 | --- | --- |
-| `focus-collection-next`, `focus-collection-previous`, `focus-collection REF`, `create-collection`, `set-collection-name`, `move-window-to-collection-next`, `move-window-to-collection-previous`, `move-window-to-collection REF` | collections |
+| `focus-stack-next`, `focus-stack-previous`, `focus-stack REF`, `create-stack`, `set-stack-name`, `move-window-to-stack-next`, `move-window-to-stack-previous`, `move-window-to-stack REF` | stacks |
 | `toggle-scratchpad`, `move-window-to-scratchpad`, `scratchpad-show-window ID`, `toggle-window-pinned` | scratchpad and pinning ([NN0008](NN0008-scratchpad-pin.md)) |
 | `restore-last-hidden-window`, `restore-current-workspace-hidden-windows`, `force-close-window` | window restore |
-| `swap-workspace-with-monitor-next`, `swap-workspace-with-monitor-previous`, `rotate-workspace-sets-next`, `rotate-workspace-sets-previous` | monitor workspace actions |
+| `swap-workspace-with-monitor-next`, `swap-workspace-with-monitor-previous`, `rotate-stacks-next`, `rotate-stacks-previous` | monitor workspace actions |
 
 Default binds added or changed by the fork: `Mod+Tab` → `toggle-overview`,
-`Mod+Ctrl+Tab` / `Mod+Ctrl+Shift+Tab` → next/previous collection, `Mod+Ctrl+N` →
-`create-collection`, `Mod+Ctrl+Shift+Page_Down` / `Page_Up` → move window to
-next/previous collection, `Mod+M` → `maximize-column` (upstream binds
+`Mod+Ctrl+Tab` / `Mod+Ctrl+Shift+Tab` → next/previous stack, `Mod+Ctrl+N` →
+`create-stack`, `Mod+Ctrl+Shift+Page_Down` / `Page_Up` → move window to
+next/previous stack, `Mod+M` → `maximize-column` (upstream binds
 `maximize-window-to-edges`), `Mod+Shift+WheelScrollDown/Up` → focus column
 right/left with a 150 ms cooldown.
 
 ## IPC
 
-`niri msg` gains `collections` (the collection registry), `window-under-cursor`,
-`event-stream --collections` (adds `CollectionsChanged`, `CollectionActivated`,
+`niri msg` gains `stacks` (the stack registry), `window-under-cursor`,
+`event-stream --stacks` (adds `StacksChanged`, `StackActivated`,
 `KeyboardLockStateChanged` and `OutputNeighboursChanged` events) and
 `nacre-capabilities` (which fork features are active). The
 `niri-ipc` crate also adds requests that have no `niri msg` spelling and are
 meant for shells: `NacreOverviewHoverStream` and
-`NacreOverviewHoverStreamWithCollections` (`NacreOverviewHoverChanged` events),
+`NacreOverviewHoverStreamWithStacks` (`NacreOverviewHoverChanged` events),
 `NacreEdgeTriggerStream` (`EdgeApproach`, `EdgeHover`, `EdgeTriggered`,
-`EdgeLeft`), `EventStreamWithCollections`, `NacrePeekDesktop { output }` (the open
+`EdgeLeft`), `EventStreamWithStacks`, `NacrePeekDesktop { output }` (the open
 connection holds every window on that output faded out, so a shell can preview
 the wallpaper; layer surfaces stay, hits skip windows, focus is untouched, and
 closing or crashing the client fades them back; unknown output is an error
 reply), and `NacrePrepareLaunch`, which
 returns a `NacreLaunchToken` so the launched app lands on the launching
-workspace ([launch-workspace.md](launch-workspace.md)). New types: `Collection`,
+workspace ([launch-workspace.md](launch-workspace.md)). New types: `Stack`,
 `Edge`, `NacreCapabilities`, `OutputNeighbour`.
 
 ## Protocols
@@ -90,9 +90,9 @@ and `hyprland-lock-notify-v1.xml` (BSD-3-Clause; [NN0031](NN0031-lock-notify.md)
   ([NN0002](NN0002-nacre-integration.md), NN0035).
 - Promoted (detached) panels keep pointer priority over layout windows,
   including during layer motion ([NN0027](NN0027-panel-drag.md)).
-- Named collections and their window placement persist in
-  `~/.local/state/nacre-niri/collections.json`
-  ([collection-persistence.md](collection-persistence.md)).
+- Named stacks and their window placement persist in
+  `~/.local/state/nacre-niri/stacks.json`
+  ([stack-persistence.md](stack-persistence.md)).
 - The 1 Hz fallback frame-callback timer runs only after commits and stops once
   idle, so the compositor has no periodic wakeup with nothing changing
   ([NN0043](NN0043-idle-frame-timer.md)).

@@ -5,7 +5,7 @@ use crate::FloatOrInt;
 pub struct Gestures {
     pub dnd_edge_view_scroll: DndEdgeViewScroll,
     pub dnd_edge_workspace_switch: DndEdgeWorkspaceSwitch,
-    pub collection_switch: CollectionSwitch,
+    pub stack_switch: StackSwitch,
     pub hot_corners: HotCorners,
 }
 
@@ -16,30 +16,36 @@ pub struct GesturesPart {
     #[knuffel(child)]
     pub dnd_edge_workspace_switch: Option<DndEdgeWorkspaceSwitchPart>,
     #[knuffel(child)]
-    pub collection_switch: Option<CollectionSwitchPart>,
+    pub stack_switch: Option<StackSwitchPart>,
+    /// The name of `stack_switch` until 2027.
+    #[knuffel(child)]
+    pub collection_switch: Option<StackSwitchPart>,
     #[knuffel(child)]
     pub hot_corners: Option<HotCorners>,
 }
 
 impl MergeWith<GesturesPart> for Gestures {
     fn merge_with(&mut self, part: &GesturesPart) {
+        if let Some(x) = &part.collection_switch {
+            self.stack_switch.merge_with(x);
+        }
         merge!(
             (self, part),
             dnd_edge_view_scroll,
             dnd_edge_workspace_switch,
-            collection_switch,
+            stack_switch,
         );
         merge_clone!((self, part), hot_corners);
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CollectionSwitch {
+pub struct StackSwitch {
     pub on: bool,
     pub fingers: u8,
 }
 
-impl Default for CollectionSwitch {
+impl Default for StackSwitch {
     fn default() -> Self {
         Self {
             on: true,
@@ -49,7 +55,7 @@ impl Default for CollectionSwitch {
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq)]
-pub struct CollectionSwitchPart {
+pub struct StackSwitchPart {
     #[knuffel(child)]
     pub on: bool,
     #[knuffel(child)]
@@ -58,8 +64,8 @@ pub struct CollectionSwitchPart {
     pub fingers: Option<u8>,
 }
 
-impl MergeWith<CollectionSwitchPart> for CollectionSwitch {
-    fn merge_with(&mut self, part: &CollectionSwitchPart) {
+impl MergeWith<StackSwitchPart> for StackSwitch {
+    fn merge_with(&mut self, part: &StackSwitchPart) {
         self.on |= part.on;
         if part.off {
             self.on = false;
@@ -68,7 +74,7 @@ impl MergeWith<CollectionSwitchPart> for CollectionSwitch {
     }
 }
 
-impl CollectionSwitch {
+impl StackSwitch {
     pub fn has_supported_finger_count(self) -> bool {
         matches!(self.fingers, 4 | 5)
     }

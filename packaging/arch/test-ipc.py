@@ -111,7 +111,7 @@ def event_stream(binary, request, expected, event):
             raise AssertionError("event-stream fixture did not finish")
         if errors:
             raise errors[0]
-        if "CollectionsChanged" not in result.stdout and "WorkspacesChanged" not in result.stdout:
+        if "StacksChanged" not in result.stdout and "WorkspacesChanged" not in result.stdout:
             raise AssertionError(f"event stream did not print its fixture event: {result.stdout!r}")
         return result.stdout
 
@@ -148,15 +148,15 @@ def main():
     )
     extension = event_stream(
         fork,
-        ["--collections"],
-        "EventStreamWithCollections",
-        {"CollectionsChanged": {"collections": []}},
+        ["--stacks"],
+        "EventStreamWithStacks",
+        {"StacksChanged": {"stacks": []}},
     )
     if "WorkspacesChanged" not in legacy or "WorkspacesChanged" not in default:
         raise AssertionError("legacy event-stream request did not receive standard state")
-    if "CollectionsChanged" not in extension:
-        raise AssertionError("collection opt-in did not receive its event")
-    print("PASS: fork identity, query IPC, stock-compatible default event streams, collections opt-in")
+    if "StacksChanged" not in extension:
+        raise AssertionError("stack opt-in did not receive its event")
+    print("PASS: fork identity, query IPC, stock-compatible default event streams, stacks opt-in")
 
 
 if __name__ == "__main__":

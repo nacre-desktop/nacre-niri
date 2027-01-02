@@ -9,7 +9,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
-use crate::{Cast, Collection, Event, KeyboardLayouts, OutputNeighbour, Window, Workspace};
+use crate::{Cast, Event, KeyboardLayouts, OutputNeighbour, Stack, Window, Workspace};
 
 /// Part of the state communicated via the event stream.
 pub trait EventStreamStatePart {
@@ -35,8 +35,8 @@ pub struct EventStreamState {
     /// State of workspaces.
     pub workspaces: WorkspacesState,
 
-    /// State of workspace collections.
-    pub collections: CollectionsState,
+    /// State of stacks.
+    pub stacks: StacksState,
 
     /// State of workspaces.
     pub windows: WindowsState,
@@ -114,7 +114,7 @@ impl EventStreamStatePart for EventStreamState {
     fn replicate(&self) -> Vec<Event> {
         let mut events = Vec::new();
         events.extend(self.workspaces.replicate());
-        events.extend(self.collections.replicate());
+        events.extend(self.stacks.replicate());
         events.extend(self.windows.replicate());
         events.extend(self.keyboard_layouts.replicate());
         events.extend(self.overview.replicate());
@@ -126,7 +126,7 @@ impl EventStreamStatePart for EventStreamState {
 
     fn apply(&mut self, event: Event) -> Option<Event> {
         let event = self.workspaces.apply(event)?;
-        let event = self.collections.apply(event)?;
+        let event = self.stacks.apply(event)?;
         let event = self.windows.apply(event)?;
         let event = self.keyboard_layouts.apply(event)?;
         let event = self.overview.apply(event)?;
@@ -153,23 +153,23 @@ impl EventStreamStatePart for OutputNeighboursState {
     }
 }
 
-/// The workspace collections communicated over the event stream.
+/// The stacks communicated over the event stream.
 #[derive(Debug, Default)]
-pub struct CollectionsState {
-    /// Latest collection list received from the compositor.
-    pub collections: Vec<Collection>,
+pub struct StacksState {
+    /// Latest stack list received from the compositor.
+    pub stacks: Vec<Stack>,
 }
 
-impl EventStreamStatePart for CollectionsState {
+impl EventStreamStatePart for StacksState {
     fn replicate(&self) -> Vec<Event> {
-        vec![Event::CollectionsChanged {
-            collections: self.collections.clone(),
+        vec![Event::StacksChanged {
+            stacks: self.stacks.clone(),
         }]
     }
 
     fn apply(&mut self, event: Event) -> Option<Event> {
         match event {
-            Event::CollectionsChanged { collections } => self.collections = collections,
+            Event::StacksChanged { stacks } => self.stacks = stacks,
             _ => return Some(event),
         }
         None
@@ -398,9 +398,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn collection_event_state_applies_and_replicates() {
-        let mut state = CollectionsState::default();
-        let collections = vec![Collection {
+    fn stack_event_state_applies_and_replicates() {
+        let mut state = StacksState::default();
+        let stacks = vec![Stack {
             id: 7,
             idx: 2,
             name: Some("work".into()),
@@ -409,25 +409,25 @@ mod tests {
             workspace_ids: vec![21, 22],
         }];
         assert!(state
-            .apply(Event::CollectionsChanged {
-                collections: collections.clone()
+            .apply(Event::StacksChanged {
+                stacks: stacks.clone()
             })
             .is_none());
-        assert_eq!(state.collections, collections);
+        assert_eq!(state.stacks, stacks);
 
-        let mut replicated = CollectionsState::default();
+        let mut replicated = StacksState::default();
         for event in state.replicate() {
             assert!(replicated.apply(event).is_none());
         }
-        assert_eq!(replicated.collections, collections);
+        assert_eq!(replicated.stacks, stacks);
     }
 
     #[test]
-    fn collection_activation_passes_through_state_replication_pipeline() {
+    fn stack_activation_passes_through_state_replication_pipeline() {
         let mut state = EventStreamState::default();
         assert!(matches!(
-            EventStreamStatePart::apply(&mut state, Event::CollectionActivated { id: 17 }),
-            Some(Event::CollectionActivated { id: 17 })
+            EventStreamStatePart::apply(&mut state, Event::StackActivated { id: 17 }),
+            Some(Event::StackActivated { id: 17 })
         ));
     }
 

@@ -48,11 +48,11 @@ The compositor owns position while promoted. Crossing an output transfers the
 same layer tree between output maps and sends preferred scale/transform updates.
 Output removal migrates to a surviving output, or closes and retires promotion
 when no outputs remain. A promoted surface is associated with its workspace;
-hidden workspaces and collections cannot render or receive input. This does
-not insert a fake xdg window into the layout or change collection IPC.
+hidden workspaces and stacks cannot render or receive input. This does
+not insert a fake xdg window into the layout or change stack IPC.
 If layout cleanup reclaims an otherwise empty workspace, promotion follows the
-active workspace within the same collection; it never follows a different
-collection merely because that collection occupies the old output.
+active workspace within the same stack; it never follows a different
+stack merely because that stack occupies the old output.
 Controller creation validates a live layer role rather than output membership.
 During startup or output loss, the client may already have queued motion and
 promotion controller requests before receiving the layer's close event. Both
@@ -75,7 +75,7 @@ native path; the independent Widgets rule remains.
 `src/tests/layer_promote.rs` exercises protocol commit staging, same-surface
 identity, promotion, immediate interactive movement, release, docking,
 cancellation, stale serials, invalid body rejection, output migration,
-monitorless retirement and hidden collections. Its fractional-scale GLES test
+monitorless retirement and hidden stacks. Its fractional-scale GLES test
 compares the actual output handoff frame and incremental damage repaint against
 a fresh full raster, including removal of old-location pixels.
 

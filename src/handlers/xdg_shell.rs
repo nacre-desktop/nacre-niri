@@ -921,19 +921,19 @@ impl XdgShellHandler for State {
         }
         if let Some(output) = self.output_for_popup(&popup) {
             self.niri.queue_redraw(&output.clone());
-        } else if self.niri.layout.collection_overview_is_open() {
+        } else if self.niri.layout.stack_overview_is_open() {
             self.niri.queue_redraw_all();
         }
     }
 
     fn app_id_changed(&mut self, toplevel: ToplevelSurface) {
         self.update_window_rules(&toplevel);
-        self.niri.invalidate_collection_persist();
+        self.niri.invalidate_stack_persist();
     }
 
     fn title_changed(&mut self, toplevel: ToplevelSurface) {
         self.update_window_rules(&toplevel);
-        self.niri.invalidate_collection_persist();
+        self.niri.invalidate_stack_persist();
     }
 
     fn parent_changed(&mut self, toplevel: ToplevelSurface) {
@@ -1203,24 +1203,23 @@ impl State {
                 .find_workspace_by_name(name)
                 .map(|(_, ws)| ws)
         });
-        let persisted_workspace_id =
-            if rules.open_on_workspace.is_none() && rules.open_on_output.is_none() {
-                let (app_id, title) =
-                    with_toplevel_role(toplevel, |role| (role.app_id.clone(), role.title.clone()));
-                let app_id = app_id.as_deref().filter(|value| !value.is_empty());
-                let title = title.as_deref().filter(|value| !value.is_empty());
-                self.niri.collection_persistence.as_ref().and_then(|state| {
-                    state.route_for_window(app_id, title).and_then(|route| {
-                        self.niri.layout.persisted_workspace_id(
-                            state,
-                            &route.collection,
-                            &route.workspace,
-                        )
-                    })
+        let persisted_workspace_id = if rules.open_on_workspace.is_none()
+            && rules.open_on_output.is_none()
+        {
+            let (app_id, title) =
+                with_toplevel_role(toplevel, |role| (role.app_id.clone(), role.title.clone()));
+            let app_id = app_id.as_deref().filter(|value| !value.is_empty());
+            let title = title.as_deref().filter(|value| !value.is_empty());
+            self.niri.stack_persistence.as_ref().and_then(|state| {
+                state.route_for_window(app_id, title).and_then(|route| {
+                    self.niri
+                        .layout
+                        .persisted_workspace_id(state, &route.stack, &route.workspace)
                 })
-            } else {
-                None
-            };
+            })
+        } else {
+            None
+        };
         let fallback_ws = explicit_workspace
             .or_else(|| {
                 persisted_workspace_id

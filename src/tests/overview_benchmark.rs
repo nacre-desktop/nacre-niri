@@ -15,7 +15,7 @@ fn fixture() -> Fixture {
         "output \"headless-1\" { scale 1.5; }\noutput \"headless-2\" { scale 1.0; }",
     )
     .unwrap();
-    config.layout.collections.enabled = true;
+    config.layout.stacks.enabled = true;
     config.animations.overview_open_close.0.kind = Kind::Easing(EasingParams {
         duration_ms: 1000,
         curve: Curve::Linear,
@@ -342,20 +342,20 @@ fn egl_benchmark_overview_frame_assembly() {
     }
     let output1 = fixture.niri_output(1);
     fixture.niri().layout.focus_output(&output1);
-    let output1_collection = fixture
+    let output1_stack = fixture
         .niri()
         .layout
-        .collections()
+        .stacks()
         .into_iter()
-        .find(|collection| collection.output.as_deref() == Some("headless-1"))
+        .find(|stack| stack.output.as_deref() == Some("headless-1"))
         .unwrap()
         .id;
-    fixture.niri().layout.create_collection(None);
+    fixture.niri().layout.create_stack(None);
     create_window(&mut fixture, client, 760, 560);
     fixture
         .niri()
         .layout
-        .focus_collection(&niri_config::WorkspaceReference::Id(output1_collection));
+        .focus_stack(&niri_config::WorkspaceReference::Id(output1_stack));
     fixture.niri_complete_animations();
     set_time(fixture.niri(), Duration::ZERO);
     fixture.niri().layout.open_overview();

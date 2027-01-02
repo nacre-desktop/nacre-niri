@@ -17,7 +17,7 @@ use crate::niri::{Niri, OutputRenderElements};
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::{copy_framebuffer, create_texture, RenderCtx, RenderTarget};
 
-fn fixture(collections: bool) -> Fixture {
+fn fixture(stacks: bool) -> Fixture {
     let mut config = Config::parse_mem(
         r##"
         output "headless-1" { scale 1.5; }
@@ -34,7 +34,7 @@ fn fixture(collections: bool) -> Fixture {
     "##,
     )
     .unwrap();
-    config.layout.collections.enabled = collections;
+    config.layout.stacks.enabled = stacks;
     config.overview.workspace_shadow.off = false;
     let linear = Kind::Easing(EasingParams {
         duration_ms: 1000,
@@ -269,20 +269,16 @@ fn check_native_overview_raster(with_side_columns: bool) {
     }
     if with_side_columns {
         let output = fixture.niri_output(2);
-        let shown = fixture
-            .niri()
-            .layout
-            .collection_for_output(&output)
-            .unwrap();
+        let shown = fixture.niri().layout.stack_for_output(&output).unwrap();
         fixture
             .niri()
             .layout
-            .create_collection(Some("Raster side desk".into()));
+            .create_stack(Some("Raster side desk".into()));
         create_window(&mut fixture, client, 0);
         fixture
             .niri()
             .layout
-            .focus_collection(&niri_config::WorkspaceReference::Id(shown));
+            .focus_stack(&niri_config::WorkspaceReference::Id(shown));
     }
     fixture.niri_complete_animations();
     set_time(fixture.niri(), 0);
@@ -337,10 +333,10 @@ fn check_native_overview_raster(with_side_columns: bool) {
 }
 
 #[test]
-fn egl_scratchpad_overview_uses_cached_transformed_preview_with_and_without_collections() {
-    for collections in [false, true] {
+fn egl_scratchpad_overview_uses_cached_transformed_preview_with_and_without_stacks() {
+    for stacks in [false, true] {
         for output_index in [1, 2] {
-            let mut fixture = fixture(collections);
+            let mut fixture = fixture(stacks);
             fixture.niri_focus_output(output_index);
             let client = fixture.add_client();
             for column in 0..4 {
@@ -361,7 +357,7 @@ fn egl_scratchpad_overview_uses_cached_transformed_preview_with_and_without_coll
             // Opening must start at zero, rather than the fixture's completed-animation time.
             set_time(fixture.niri(), 0);
             let mut output = RasterOutput::new(&mut fixture, output_index);
-            if collections {
+            if stacks {
                 fixture.niri().layout.toggle_stacks_view();
             } else {
                 fixture.niri().layout.open_overview();
@@ -373,7 +369,7 @@ fn egl_scratchpad_overview_uses_cached_transformed_preview_with_and_without_coll
                 output.compare(
                     &mut fixture,
                     output_index,
-                    &format!("scratchpad {collections} {output_index} {millis}ms"),
+                    &format!("scratchpad {stacks} {output_index} {millis}ms"),
                 );
             }
             fixture.niri_complete_animations();
@@ -413,16 +409,16 @@ fn egl_scratchpad_overview_uses_cached_transformed_preview_with_and_without_coll
             output.compare(
                 &mut fixture,
                 output_index,
-                &format!("scratchpad content change {collections} {output_index}"),
+                &format!("scratchpad content change {stacks} {output_index}"),
             );
-            let (preparations, builds) = fixture.niri().layout.collection_overview_cache_counts();
+            let (preparations, builds) = fixture.niri().layout.stack_overview_cache_counts();
             assert!(
                 builds > 0,
                 "scratchpad preview did not use the shared texture cache"
             );
             output.compare(&mut fixture, output_index, "steady scratchpad cache");
             let (steady_preparations, steady_builds) =
-                fixture.niri().layout.collection_overview_cache_counts();
+                fixture.niri().layout.stack_overview_cache_counts();
             assert_eq!(
                 steady_builds, builds,
                 "steady scratchpad frame rebuilt its texture"
@@ -432,7 +428,7 @@ fn egl_scratchpad_overview_uses_cached_transformed_preview_with_and_without_coll
                 "steady scratchpad frame re-prepared its workspace"
             );
             assert!(output.saw_partial_damage,
-                "scratchpad preview never caused partial damage for collections={collections}, output={output_index}");
+                "scratchpad preview never caused partial damage for stacks={stacks}, output={output_index}");
         }
     }
 }

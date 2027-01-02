@@ -1,4 +1,4 @@
-//! A single coalescing worker for collection-state persistence.
+//! A single coalescing worker for stack-state persistence.
 //!
 //! Compositor/event-loop callers only replace one pending logical snapshot and signal the worker.
 //! The worker owns all filesystem work and never holds the queue lock while saving.
@@ -8,23 +8,23 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
-use crate::layout::collection_persistence::PersistedCollections;
+use crate::layout::stack_persistence::PersistedStacks;
 
-type Saver = Box<dyn Fn(PersistedCollections) -> Result<(), String> + Send + 'static>;
+type Saver = Box<dyn Fn(PersistedStacks) -> Result<(), String> + Send + 'static>;
 
 #[derive(Default)]
 struct Shared {
-    pending: Option<PersistedCollections>,
+    pending: Option<PersistedStacks>,
     stopping: bool,
     last_error: Option<String>,
 }
 
-pub(crate) struct CollectionStateWriter {
+pub(crate) struct StackStateWriter {
     shared: Arc<(Mutex<Shared>, Condvar)>,
     worker: Option<JoinHandle<()>>,
 }
 
-impl CollectionStateWriter {
+impl StackStateWriter {
     /// Start the named persistence worker using the versioned atomic state writer.
     pub(crate) fn new() -> io::Result<Self> {
         Self::with_saver(|state| state.save_atomic().map_err(|error| error.to_string()))
@@ -32,13 +32,13 @@ impl CollectionStateWriter {
 
     /// Construct a writer with a testable saver. The saver runs only on the worker thread.
     pub(crate) fn with_saver(
-        saver: impl Fn(PersistedCollections) -> Result<(), String> + Send + 'static,
+        saver: impl Fn(PersistedStacks) -> Result<(), String> + Send + 'static,
     ) -> io::Result<Self> {
         let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
         let worker_shared = shared.clone();
         let saver: Saver = Box::new(saver);
         let worker = thread::Builder::new()
-            .name("nacre-collection-state".into())
+            .name("nacre-stack-state".into())
             .spawn(move || run_worker(worker_shared, saver))?;
         Ok(Self {
             shared,
@@ -48,7 +48,7 @@ impl CollectionStateWriter {
 
     /// Replace the pending snapshot without doing filesystem work or waiting for a save.
     /// Returns false only after shutdown has begun.
-    pub(crate) fn enqueue(&self, snapshot: PersistedCollections) -> bool {
+    pub(crate) fn enqueue(&self, snapshot: PersistedStacks) -> bool {
         let (lock, wake) = &*self.shared;
         let mut shared = recover_lock(lock);
         if shared.stopping {
@@ -72,7 +72,7 @@ impl CollectionStateWriter {
             recover_lock(lock).stopping = true;
             wake.notify_one();
             if worker.join().is_err() {
-                return Err("collection-state worker panicked".into());
+                return Err("stack-state worker panicked".into());
             }
         }
         recover_lock(&self.shared.0)
@@ -82,7 +82,7 @@ impl CollectionStateWriter {
     }
 }
 
-impl Drop for CollectionStateWriter {
+impl Drop for StackStateWriter {
     fn drop(&mut self) {
         let _ = self.stop_and_join();
     }
@@ -115,9 +115,9 @@ fn run_worker(shared: Arc<(Mutex<Shared>, Condvar)>, saver: Saver) {
             return;
         };
         let result = panic::catch_unwind(AssertUnwindSafe(|| saver(snapshot)))
-            .unwrap_or_else(|_| Err("collection-state saver panicked".into()));
+            .unwrap_or_else(|_| Err("stack-state saver panicked".into()));
         if let Err(error) = &result {
-            log::error!("Could not save collection state: {error}");
+            log::error!("Could not save stack state: {error}");
         }
         recover_lock(&shared.0).last_error = result.err();
     }
@@ -129,11 +129,11 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::layout::collection_persistence::{PersistedCollection, PersistedWorkspace};
+    use crate::layout::stack_persistence::{PersistedStack, PersistedWorkspace};
 
-    fn snapshot(name: &str) -> PersistedCollections {
-        let mut state = PersistedCollections::empty();
-        state.collections.push(PersistedCollection {
+    fn snapshot(name: &str) -> PersistedStacks {
+        let mut state = PersistedStacks::empty();
+        state.stacks.push(PersistedStack {
             name: name.into(),
             configured_origin: None,
             original_output: None,
@@ -146,8 +146,8 @@ mod tests {
         state
     }
 
-    fn snapshot_name(state: &PersistedCollections) -> String {
-        state.collections[0].name.clone()
+    fn snapshot_name(state: &PersistedStacks) -> String {
+        state.stacks[0].name.clone()
     }
 
     #[test]
@@ -155,7 +155,7 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let (saved_tx, saved_rx) = mpsc::channel();
-        let writer = CollectionStateWriter::with_saver(move |state| {
+        let writer = StackStateWriter::with_saver(move |state| {
             let name = snapshot_name(&state);
             if name == "first" {
                 started_tx.send(()).unwrap();
@@ -184,7 +184,7 @@ mod tests {
         let (release_tx, release_rx) = mpsc::channel();
         let (saved_tx, saved_rx) = mpsc::channel();
         let writer = Arc::new(
-            CollectionStateWriter::with_saver(move |state| {
+            StackStateWriter::with_saver(move |state| {
                 let name = snapshot_name(&state);
                 if name == "blocked" {
                     started_tx.send(()).unwrap();
@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn finish_flushes_the_latest_pending_snapshot() {
         let (saved_tx, saved_rx) = mpsc::channel();
-        let writer = CollectionStateWriter::with_saver(move |state| {
+        let writer = StackStateWriter::with_saver(move |state| {
             saved_tx.send(snapshot_name(&state)).unwrap();
             Ok(())
         })

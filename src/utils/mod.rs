@@ -597,6 +597,58 @@ pub fn show_screenshot_notification(image_path: Option<&Path>) -> anyhow::Result
     Ok(())
 }
 
+/// Tell that plugging in a screen put the stacks back, and wait for the answer. Returns whether to
+/// undo it.
+#[cfg(feature = "dbus")]
+pub fn ask_about_stack_restore() -> anyhow::Result<bool> {
+    use std::collections::HashMap;
+
+    use zbus::zvariant;
+
+    const SERVICE: &str = "org.freedesktop.Notifications";
+    const PATH: &str = "/org/freedesktop/Notifications";
+
+    let conn = zbus::blocking::Connection::session()?;
+    let proxy = zbus::blocking::Proxy::new(&conn, SERVICE, PATH, SERVICE)?;
+    // Before sending, so that no answer gets lost.
+    let signals = proxy.receive_all_signals()?;
+    let id: u32 = proxy.call(
+        "Notify",
+        &(
+            "Lamella",
+            0u32,
+            "video-display",
+            "Stacks are back in place",
+            "Where they were the last time these screens were connected.",
+            ["undo", "Undo"].as_slice(),
+            HashMap::from([
+                ("transient", zvariant::Value::Bool(true)),
+                ("urgency", zvariant::Value::U8(1)),
+            ]),
+            10_000i32,
+        ),
+    )?;
+    for signal in signals {
+        let header = signal.header();
+        match header.member().map(|member| member.as_str()) {
+            Some("ActionInvoked") => {
+                let (answered, action): (u32, String) = signal.body().deserialize()?;
+                if answered == id {
+                    return Ok(action == "undo");
+                }
+            }
+            Some("NotificationClosed") => {
+                let (closed, _reason): (u32, u32) = signal.body().deserialize()?;
+                if closed == id {
+                    return Ok(false);
+                }
+            }
+            _ => (),
+        }
+    }
+    Ok(false)
+}
+
 #[inline(never)]
 pub fn cause_panic() {
     let a = Duration::from_secs(1);
