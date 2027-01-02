@@ -630,7 +630,8 @@ fn egl_stack_swipe_clips_each_full_stack_on_fractional_and_other_output_scales()
     }
 
     // Reverse the direction. Output 1's smaller workspace now enters output 2, which uses a
-    // larger logical viewport at scale 1.0; the final output crop must still keep both stacks apart.
+    // larger logical viewport at scale 1.0; the final output crop must still keep both stacks
+    // apart.
     fixture.niri().layout.stack_switch_gesture_end(true);
     fixture.niri().layout.focus_output(&output2);
     fixture.niri().layout.focus_stack(&larger);
