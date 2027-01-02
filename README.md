@@ -24,7 +24,7 @@ In niri, each screen has one endless column of workspaces. In Lamella that colum
 can have as many as you like: one for work, one for home, one for games. A stack keeps its workspaces,
 its windows and its name, and doesn't belong to any screen.
 
-<p align="center"><img src="docs/nacre/images/stacks-in-use.webp" width="960" alt="A recording: from a desktop with code and a terminal, the view zooms out to three stacks: Work with code and a system monitor, Home with files, a plan and a calendar, Play with a music visualizer and falling letters. The row turns to Play, which opens, shows its own workspaces from above, and then the keys for stack 2 and stack 1 jump straight to them. Each stack brings its own wallpaper, and the bar, the borders and the terminals take its colors"></p>
+<p align="center"><img src="docs/nacre/images/stacks-and-rows.webp" width="960" alt="A recording with the keys written below it: from a desktop with code and a terminal, the view zooms out to three stacks named Work, Home and Play. The row turns to Play, which opens with a music visualizer. Keys jump straight to stack 2 and back to stack 1. Seen from above, the first workspace of Work is a row of ten terminals that runs off both sides of the screen, and slides past. Each stack brings its own wallpaper, and the bar, the borders and the terminals take its colors"></p>
 
 **Zoom out once, or twice.** `Mod+Tab` shows the stack you are in from above. `Mod+Shift+Tab` zooms out
 further, to all your stacks side by side. Either one goes back to your workspace when you press it again.
@@ -36,9 +36,15 @@ Two fingers over the middle stack slide its windows instead. Videos keep playing
 **Jump and send.** Bring stack 2 here with one key, or send a window to it with another. The dashes under
 a name show its place in the row, the number those keys use.
 
-**Any stack on any screen.** Each screen shows one stack. Move them all one screen on, or trade with the
-screen beside you. Unplug a screen and its stack waits with everything in it; plug the same screens in
-again and every stack goes back to its place.
+### On a laptop, at a desk, and in between
+
+A stack belongs to you, not to a screen. That is what makes the same desktop work in all three places:
+
+| | |
+| --- | --- |
+| **On a laptop** | One small screen, as many desktops as you need. Keep work, home and games apart, each with its own workspaces, and swipe between them with four fingers or jump with one key. |
+| **At a desk with several screens** | Every screen shows a stack of its own, so you can change workspace on one without touching the others. Bring any stack to the screen you look at, trade with the screen beside it, or move them all one screen on. In the view of all stacks, each screen has its own stack in the middle. |
+| **In and out all day** | Pull the cable, and the stacks of those screens wait with every window in its place. Nothing is piled up on the laptop, and you can still open any of them there. Plug the same screens in again, by any cable or port, and each stack goes back to its screen. **Undo** is one click away, and one setting turns it off. |
 
 | Keys | Do |
 | --- | --- |
@@ -57,7 +63,7 @@ The bar, the wallpapers and the colors in the pictures are Nacre's, and Nacre ca
 
 <table>
 <tr>
-<td width="50%"><img src="docs/nacre/images/one-stack-above.webp" alt="The overview of one stack named Play, over a pink night garden: a music visualizer and falling letters on the first workspace, a system monitor on the second"><br><b>One stack from above</b>: <code>Mod+Tab</code> shows only the stack you are in.</td>
+<td width="50%"><img src="docs/nacre/images/row-from-above.webp" alt="One stack from above: the first workspace is a row of terminals that runs off both sides of the screen, and the second workspace is below it"><br><b>One stack from above</b>: <code>Mod+Tab</code>. A row of windows has no end, so nothing gets squeezed.</td>
 <td width="50%"><img src="docs/nacre/images/two-columns.webp" alt="Two terminals side by side in columns, in teal"><br><b>Everything niri does</b>: scrolling columns, tabs, floating windows, gestures and its config format.</td>
 </tr>
 </table>
